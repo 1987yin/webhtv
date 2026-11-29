@@ -552,7 +552,9 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             moveFirstRowIn();
             moveMediaRowIn();
         }
-        int pad = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
+        // 触摸板全屏形态左右不留边：画面要贴到屏幕边缘，圆角由画面本身盖住
+        boolean edgeToEdge = !landscape && binding.pad.getVisibility() == android.view.View.VISIBLE;
+        int pad = edgeToEdge ? 0 : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
         binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, binding.getRoot().getPaddingBottom());
         binding.padWrap.setLayoutParams(left);
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
@@ -581,6 +583,14 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
      * 折叠/展开、切端、换分辨率都会重算。
      */
     private void fitPadToBody() {
+        fitPadAttempt(0);
+    }
+
+    /**
+     * @param attempt 允许为"刚变成可见、还没测量"的同层块多等一帧：展开时按键区刚 VISIBLE 时高度是 0，
+     *                此时按 0 算会把画面撑满、把按键区压没，表现就是"点了底部横条没反应"。
+     */
+    private void fitPadAttempt(int attempt) {
         if (binding == null || landscape) return;
         final android.view.View root = binding.getRoot();
         binding.body.post(() -> {
@@ -589,16 +599,25 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             int bodyH = binding.body.getHeight();
             if (bodyH <= 0) return;
             int used = 0;
+            boolean waitLayout = false;
             for (int i = 0; i < binding.body.getChildCount(); i++) {
                 android.view.View child = binding.body.getChildAt(i);
                 if (child == binding.padWrap || child.getVisibility() != android.view.View.VISIBLE) continue;
-                android.view.ViewGroup.LayoutParams childLp = child.getLayoutParams();
                 int own = child.getHeight();
+                if (own <= 0 && attempt < 1) {
+                    waitLayout = true;
+                    break;
+                }
+                android.view.ViewGroup.LayoutParams childLp = child.getLayoutParams();
                 if (childLp instanceof android.widget.LinearLayout.LayoutParams) {
                     android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) childLp;
                     own += lp.topMargin + lp.bottomMargin;
                 }
                 used += own;
+            }
+            if (waitLayout) {
+                fitPadAttempt(attempt + 1);
+                return;
             }
             int want = Math.max(0, bodyH - used);
             android.view.ViewGroup.LayoutParams wrapLp = binding.padWrap.getLayoutParams();
@@ -763,6 +782,12 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private void setupPad() {
         binding.pad.setBackground(null);
         binding.padShot.setBackground(null);
+        // 容器尺寸变化（展开/折叠、切屏）后必须重算矩阵：矩阵是按 padShot 当时宽高算的，
+        // 尺寸变了不重算，画面就还按旧尺寸缩在左上，表现是左右永远不贴边。
+        binding.padShot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            android.graphics.drawable.Drawable drawable = binding.padShot.getDrawable();
+            if (drawable instanceof android.graphics.drawable.BitmapDrawable) applyShotMatrix(((android.graphics.drawable.BitmapDrawable) drawable).getBitmap());
+        });
         binding.padShot.setOnTouchListener((view, event) -> {
             String target = Prefers.getString(KEY_TARGET, "");
             if (TextUtils.isEmpty(target) || binding.padShot.getWidth() <= 0 || binding.padShot.getHeight() <= 0) return false;
