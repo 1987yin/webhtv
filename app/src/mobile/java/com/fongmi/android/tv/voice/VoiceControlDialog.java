@@ -1001,6 +1001,10 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             view.setImageMatrix(null);
             return;
         }
+        // MATRIX 模式不会自己重置 drawable 边界：之前按 fitCenter 铺过一次的旧边界还在，
+        // 矩阵却按原始帧尺寸算，旋转后的画面就会整体偏移。这里先把边界钉回帧尺寸。
+        android.graphics.drawable.Drawable drawable = view.getDrawable();
+        if (drawable != null) drawable.setBounds(0, 0, bw, bh);
         view.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
         float scale = Math.min(vw / (float) bh, vh / (float) bw);
         android.graphics.Matrix matrix = new android.graphics.Matrix();
