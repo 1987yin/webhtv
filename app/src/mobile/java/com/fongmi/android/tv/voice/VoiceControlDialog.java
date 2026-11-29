@@ -549,8 +549,28 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             moveFirstRowIn();
             moveMediaRowIn();
         }
-        int pad = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
-        binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, binding.getRoot().getPaddingBottom());
+        // 触摸板铺满整屏时，只有最外层面板留 5dp 内边距，画面容器本身不留任何内外距
+        boolean edge = !landscape && left.weight == 1;
+        int pad = edge ? (int) com.fongmi.android.tv.utils.ResUtil.dp2px(5) : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
+        int padBottom = edge ? (int) com.fongmi.android.tv.utils.ResUtil.dp2px(5) : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(16);
+        left.topMargin = edge ? 0 : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(8);
+        left.bottomMargin = edge ? 0 : left.bottomMargin;
+        if (edge) {
+            // 镜像套了两层容器（padWrap + pad），两层的内边距和外边距都要清零，任何一层留着都贴不了边
+            left.setMarginStart(0);
+            left.setMarginEnd(0);
+            binding.padWrap.setPadding(0, 0, 0, 0);
+            binding.pad.setPadding(0, 0, 0, 0);
+            android.view.ViewGroup.LayoutParams inner = binding.pad.getLayoutParams();
+            if (inner instanceof android.view.ViewGroup.MarginLayoutParams) {
+                android.view.ViewGroup.MarginLayoutParams innerMargin = (android.view.ViewGroup.MarginLayoutParams) inner;
+                innerMargin.setMarginStart(0);
+                innerMargin.setMarginEnd(0);
+                innerMargin.topMargin = 0;
+                innerMargin.bottomMargin = 0;
+            }
+        }
+        binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, padBottom);
         binding.padWrap.setLayoutParams(left);
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
         if (padParams != null) {
