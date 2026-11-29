@@ -951,6 +951,8 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     }
 
     /** 用当前 drawable 和当前控件尺寸重算矩阵（尺寸变化、比例变化都走这里）。 */
+    private String lastSizeTag;
+
     private void redrawShotMatrix() {
         if (binding == null) return;
         android.graphics.drawable.Drawable drawable = binding.padShot.getDrawable();
@@ -968,6 +970,32 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         int bw = bitmap.getWidth();
         int bh = bitmap.getHeight();
         if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
+        // 画面绘制用的就是 padShot 自己的宽高：它没铺满外层 pad 时，缩放和居中都会按偏小的尺寸算，
+        // 画面就整体偏在一侧。这里发现差值就强行铺满，并记一行实测尺寸便于核对。
+        int padW = binding.pad.getWidth();
+        int padH = binding.pad.getHeight();
+        boolean fixW = padW > vw + 4;
+        boolean fixH = padH > vh + 4;
+        if (fixW || fixH) {
+            android.view.ViewGroup.LayoutParams lp = view.getLayoutParams();
+            if (lp != null) {
+                boolean changed = false;
+                if (fixW && lp.width != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
+                if (fixH && lp.height != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
+                if (changed) view.setLayoutParams(lp);
+            }
+        }
+        String sizeTag = vw + "x" + vh + "/pad" + padW + "x" + padH + "/root" + binding.getRoot().getWidth() + "x" + binding.getRoot().getHeight();
+        if (!sizeTag.equals(lastSizeTag)) {
+            lastSizeTag = sizeTag;
+            com.github.catvod.crawler.DebugLogStore.add("voice", "画面尺寸 view=" + sizeTag + " 帧=" + bw + "x" + bh);
+        }
         if (!padRotate()) {
             view.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             view.setImageMatrix(null);
