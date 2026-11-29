@@ -65,9 +65,9 @@ import com.fongmi.android.tv.smb.SmbPlaybackProxy;
 import com.fongmi.android.tv.smb.SmbRowAdapter;
 import com.fongmi.android.tv.smb.SmbThumbnailCache;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.ui.custom.CustomWallView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.color.MaterialColors;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -140,8 +140,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (mode == Mode.HOSTS && !showingHiddenHosts && !showingHiddenFolders && !showingFavorites) finish();
-                else goBack();
+                handleBack();
             }
         });
         scanNetwork();
@@ -151,10 +150,10 @@ public class SmbBrowserActivity extends AppCompatActivity {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(16), dp(20), dp(12));
-        int surface = MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface, 0xFF10131B);
-        int onSurface = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF);
-        int onSurfaceVariant = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB8C4D8);
-        root.setBackgroundColor(surface);
+        // 背景交给全局壁纸：根布局保持透明，列表区只铺一层薄黑保证文字可读。
+        int onSurface = getColor(R.color.webhtv_wall_dialog_on_surface);
+        int onSurfaceVariant = getColor(R.color.webhtv_wall_dialog_on_surface_variant);
+        root.setBackgroundColor(Color.TRANSPARENT);
 
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -193,8 +192,8 @@ public class SmbBrowserActivity extends AppCompatActivity {
         list.setFocusable(true);
         list.setFocusableInTouchMode(true);
         list.setDividerHeight(dp(1));
-        list.setDivider(new ColorDrawable(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOutlineVariant, 0x334F5B6B)));
-        list.setBackgroundColor(surface);
+        list.setDivider(new ColorDrawable(getColor(R.color.webhtv_wall_dialog_outline_variant)));
+        list.setBackgroundColor(getColor(R.color.webhtv_wall_scrim));
         adapter = new SmbRowAdapter(this);
         list.setAdapter(adapter);
         configureToolbarFocus(back, favoritesButton, hiddenButton);
@@ -216,6 +215,18 @@ public class SmbBrowserActivity extends AppCompatActivity {
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
+        addWallpaper();
+    }
+
+    /**
+     * 与其它内容页一致：全局壁纸铺在内容根视图之下，页面自身不再着色，
+     * 顶栏与列表靠半透明黑带承载白色文字。
+     */
+    private void addWallpaper() {
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null || content.getChildCount() == 0) return;
+        content.addView(new CustomWallView(this, null), 0,
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private void configureToolbarFocus(MaterialButton back, MaterialButton favorites, MaterialButton hidden) {
@@ -250,8 +261,8 @@ public class SmbBrowserActivity extends AppCompatActivity {
     }
 
     private MaterialButton themedButton(String label) {
-        int background = MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF394B63);
-        int foreground = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFFFFFFFF);
+        int background = getColor(R.color.webhtv_wall_dialog_control);
+        int foreground = getColor(R.color.webhtv_wall_dialog_on_surface);
         MaterialButton button = new MaterialButton(this);
         button.setText(label);
         button.setTextColor(foreground);
@@ -396,7 +407,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             return;
         }
         EditText input = field("输入隐藏密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("显示隐藏")
                 .setView(input)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -416,7 +427,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private void showHiddenPasswordDialog() {
         EditText input = field("设置隐藏密码（不能为空）",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("设置隐藏密码")
                 .setMessage("设置后，点击“显示隐藏”需要先输入密码；可在同一菜单取消。")
                 .setView(input)
@@ -444,7 +455,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             return;
         }
         EditText input = field("输入当前隐藏密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("取消隐藏密码")
                 .setMessage("请输入当前隐藏密码，验证通过后才会取消。")
                 .setView(input)
@@ -553,7 +564,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         String key=favoriteKey(remote,directory); boolean saved=favorites.contains(key);
         String[] actions=directory?new String[]{"隐藏此文件夹",saved?"取消收藏":"加入收藏夹"}
                 :new String[]{saved?"取消收藏":"加入收藏夹"};
-        new MaterialAlertDialogBuilder(this).setTitle(remote).setItems(actions,(d,w)->{
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper).setTitle(remote).setItems(actions,(d,w)->{
             if(directory&&w==0) hideFolder(remote);
             else { if(saved) favorites.remove(key); else favorites.add(key);
                 persistStringSet("favorites",favorites); }
@@ -614,7 +625,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     private void showShareActions(String shareName) {
         if (shareName == null || shareName.isEmpty()) return;
-        new MaterialAlertDialogBuilder(this).setTitle(shareName)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper).setTitle(shareName)
                 .setItems(new String[]{"隐藏此路径"},(d,w)->hideShare(shareName)).show();
     }
 
@@ -639,7 +650,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         List<String> values = new ArrayList<>(favorites);
         if (position < 0 || position >= values.size()) return;
         String favorite = values.get(position);
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setItems(new String[]{"取消收藏"}, (dialog, which) -> {
                     if (!favorites.remove(favorite)) return;
                     persistStringSet("favorites", favorites);
@@ -703,7 +714,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         labels.add("关闭");
         actions.add(this::finish);
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("SMB 菜单")
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     d.dismiss();
@@ -855,7 +866,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         actions.add("隐藏此地址");
         if (hasCredential) actions.add("清除登录信息");
         String[] items = actions.toArray(new String[0]);
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle(value)
                 .setItems(items, (dialog, which) -> {
                     if (hasCredential && which == actions.size() - 1) {
@@ -882,7 +893,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private void showHostNoteDialog(String value) {
         EditText note = field("备注（可留空）", InputType.TYPE_CLASS_TEXT);
         note.setText(savedHosts.getOrDefault(value, ""));
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("保存 SMB 主机")
                 .setView(note)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -940,12 +951,12 @@ public class SmbBrowserActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(6), dp(4), dp(6), dp(4));
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("本机文件分享")
                 .setView(box)
                 .setNegativeButton(android.R.string.cancel, null)
                 .create();
-        int rowColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF);
+        int rowColor = getColor(R.color.webhtv_wall_dialog_on_surface);
         for (int index = 0; index < actions.size(); index++) {
             TextView row = new TextView(this);
             row.setText(actions.get(index));
@@ -1007,7 +1018,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         if (parent != null) labels.add("⬆ 上一级");
         for (File child : dirs) labels.add("📁 " + child.getName());
         if (labels.isEmpty() || (parent == null && dirs.isEmpty())) labels.add("（没有子目录）");
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle(dir.getAbsolutePath())
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                     int index = parent != null ? which - 1 : which;
@@ -1041,7 +1052,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         user.setText(SmbShareController.user(this));
         form.addView(user);
         EditText pass = addSecretField(form, "密码（留空=匿名开放）", SmbShareController.password(this));
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("分享账号密码")
                 .setView(form)
                 .setNeutralButton("清除（改回匿名）", (dialog, which) -> applyShareAccount("", ""))
@@ -1121,6 +1132,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
                     setItems(hostLabels());
                     setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
                             : getString(R.string.smb_server_count, hosts.size()));
+                    focusFirstHost();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -1128,6 +1140,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
                     for (String saved : savedHosts.keySet()) if (!isHiddenHost(saved)) hosts.add(saved);
                     setItems(hostLabels());
                     setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers) : getString(R.string.smb_server_count, hosts.size()));
+                    focusFirstHost();
                 });
             }
         });
@@ -1264,7 +1277,8 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
         CheckBox save = new CheckBox(this);
         save.setText(R.string.smb_save_login);
-        save.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF));
+        save.setTextColor(getColor(R.color.webhtv_wall_dialog_on_surface));
+        save.setButtonTintList(ColorStateList.valueOf(getColor(R.color.webhtv_wall_dialog_on_surface)));
         save.setChecked(stored != null);
         save.setPadding(0, dp(6), 0, 0);
         form.addView(save);
@@ -1287,7 +1301,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         clearParams.topMargin = dp(4);
         form.addView(clear, clearParams);
 
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle(getString(R.string.smb_auth_title) + " · " + host)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> setStatus(getString(R.string.smb_auth_failed)))
@@ -1357,7 +1371,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         user.setText(username);
         form.addView(user);
         EditText pass = addSecretField(form, "密码（分享方设置的密码）", password);
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle("访问分享 · " + host)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> setStatus(getString(R.string.smb_auth_failed)))
@@ -1398,7 +1412,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     private void showManualShareDialog() {
         EditText input = field(getString(R.string.smb_share_name), InputType.TYPE_CLASS_TEXT);
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                 .setTitle(R.string.smb_manual_share)
                 .setView(input)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -1414,6 +1428,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
         edit.setSingleLine(true);
         edit.setHint(hint);
         edit.setInputType(inputType);
+        // 控件用 Activity 上下文构建，取不到对话框主题，输入色与提示色在这里直接钉成亮色。
+        edit.setTextColor(getColor(R.color.webhtv_wall_dialog_on_surface));
+        edit.setHintTextColor(getColor(R.color.webhtv_wall_dialog_on_surface_variant));
         return edit;
     }
 
@@ -1585,7 +1602,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !getPackageManager().canRequestPackageInstalls()) {
             pendingApkFile = apkFile;
-            new MaterialAlertDialogBuilder(this)
+            new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
                     .setTitle("允许安装应用")
                     .setMessage("需要允许 WebHTV 安装未知来源应用，授权后会继续打开安装程序。")
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> pendingApkFile = null)
@@ -1736,14 +1753,12 @@ public class SmbBrowserActivity extends AppCompatActivity {
         content.setBackgroundColor(Color.BLACK);
 
         TextView imageTitle = new TextView(this);
-        imageTitle.setTextColor(MaterialColors.getColor(this,
-                com.google.android.material.R.attr.colorOnPrimaryContainer, Color.WHITE));
+        imageTitle.setTextColor(getColor(R.color.webhtv_wall_dialog_on_surface));
         imageTitle.setTextSize(18);
         imageTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         imageTitle.setGravity(Gravity.CENTER_VERTICAL);
         imageTitle.setPadding(dp(20), dp(12), dp(20), dp(12));
-        imageTitle.setBackgroundColor(MaterialColors.getColor(this,
-                com.google.android.material.R.attr.colorPrimaryContainer, 0xFF394B63));
+        imageTitle.setBackgroundColor(getColor(R.color.webhtv_wall_dialog_control));
         content.addView(imageTitle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
 
@@ -2017,11 +2032,35 @@ public class SmbBrowserActivity extends AppCompatActivity {
         } else if (mode == Mode.SHARES) {
             mode = Mode.HOSTS;
             title.setText(getString(R.string.smb_browser_title));
-            setItems(hosts);
+            setItems(hostLabels());
             setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers) : getString(R.string.smb_server_count, hosts.size()));
         } else {
             finish();
+            return;
         }
+        restoreListFocus();
+    }
+
+    /** 返回上一级：主机首页才退出，其余层级逐级回退。返回键与 ESC/DEL 共用。 */
+    private void handleBack() {
+        if (mode == Mode.HOSTS && !showingHiddenHosts && !showingHiddenFolders && !showingFavorites) finish();
+        else goBack();
+    }
+
+    /** 扫描完成后把焦点落到第一个主机，避免电视上进了页面还要先按一次方向键。 */
+    private void focusFirstHost() {
+        if (!isTvDevice() || hosts.isEmpty()) return;
+        restoreListFocus();
+    }
+
+    /** 换完数据把选中项与焦点收回列表首行，否则焦点会留在工具栏或悬空。 */
+    private void restoreListFocus() {
+        if (list == null) return;
+        list.post(() -> {
+            if (isFinishing() || adapter == null || adapter.getCount() == 0) return;
+            list.setSelection(0);
+            if (isTvDevice()) list.requestFocus();
+        });
     }
 
     @Override
@@ -2055,6 +2094,12 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // 部分电视遥控器的返回键发的是 ESC 或 DEL，走不到 onBackPressed，这里统一接住。
+        if (isTvDevice() && (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_DEL
+                || keyCode == KeyEvent.KEYCODE_BACK)) {
+            if (event.getRepeatCount() == 0) handleBack();
+            return true;
+        }
         if (isTvDevice() && (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_MODE)) {
             int position = list == null ? ListView.INVALID_POSITION : list.getSelectedItemPosition();
             // 菜单键不再只服务当前条目：主机页没有条目时也能调出收藏夹/显示隐藏/隐藏密码/主机/关闭。
