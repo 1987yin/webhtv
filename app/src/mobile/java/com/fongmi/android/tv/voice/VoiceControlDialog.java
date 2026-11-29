@@ -726,6 +726,11 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private void setupPad() {
         binding.pad.setBackground(null);
         binding.padShot.setBackground(null);
+        // 手动矩阵只按"算的时候"的尺寸生效：面板展开、折叠态切换会让 padShot 变宽变高，
+        // 尺寸变了必须按新尺寸重算，否则画面还按旧尺寸缩放并偏在一侧，点哪都错位
+        binding.padShot.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) redrawShotMatrix();
+        });
         binding.padShot.setOnTouchListener((view, event) -> {
             String target = Prefers.getString(KEY_TARGET, "");
             if (TextUtils.isEmpty(target) || binding.padShot.getWidth() <= 0 || binding.padShot.getHeight() <= 0) return false;
@@ -945,7 +950,15 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         binding.padHint.setVisibility(android.view.View.VISIBLE);
     }
 
-    /** 面板高度按远程画面的宽高比走，画面不拉伸，横向/纵向自动跟着变。 */
+    /** 用当前 drawable 和当前控件尺寸重算矩阵（尺寸变化、比例变化都走这里）。 */
+    private void redrawShotMatrix() {
+        if (binding == null) return;
+        android.graphics.drawable.Drawable drawable = binding.padShot.getDrawable();
+        if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
+            applyShotMatrix(((android.graphics.drawable.BitmapDrawable) drawable).getBitmap());
+        }
+    }
+
     /** 按当前是否旋转，给 ImageView 一个"旋转 90° + 等比缩放居中"的矩阵。 */
     private void applyShotMatrix(android.graphics.Bitmap bitmap) {
         if (binding == null) return;
@@ -979,6 +992,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         }
     }
 
+    /** 面板高度按远程画面的宽高比走，画面不拉伸，横向/纵向自动跟着变。 */
     private void applyPadRatio(int width, int height) {
         if (binding == null) return;
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
