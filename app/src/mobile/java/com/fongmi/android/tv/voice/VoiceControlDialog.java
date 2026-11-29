@@ -783,12 +783,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         }
     }
 
-    /**
-     * 画面在触摸板里实际绘制出来的矩形。
-     *
-     * <p>画面按“铺满”绘制（等比放大到填满容器，超出部分居中裁掉），所以这个矩形可能比容器大：
-     * 返回值允许是负偏移，触摸换算 u=(x-left)/width 就能同时算对裁剪和缩放，不用另走一套分支。
-     */
+    /** 画面在触摸板里实际绘制出来的矩形（fitCenter 会留白，留白不算触摸区）。 */
     private int[] imageRect() {
         if (binding == null) return new int[]{0, 0, 0, 0};
         int vw = binding.padShot.getWidth();
@@ -800,12 +795,12 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         int w;
         int h;
         if (padRotate()) {
-            // 旋转 90° 后画面的宽高互换；取最大值 = 铺满容器，多出来的部分被居中裁掉
-            scale = Math.max(vw / (float) fh, vh / (float) fw);
+            // 旋转 90° 后画面的宽高互换
+            scale = Math.min(vw / (float) fh, vh / (float) fw);
             w = Math.round(fh * scale);
             h = Math.round(fw * scale);
         } else {
-            scale = Math.max(vw / (float) fw, vh / (float) fh);
+            scale = Math.min(vw / (float) fw, vh / (float) fh);
             w = Math.round(fw * scale);
             h = Math.round(fh * scale);
         }
@@ -930,7 +925,8 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         binding.padHint.setVisibility(android.view.View.VISIBLE);
     }
 
-    /** 按当前是否旋转，给 ImageView 铺满容器的画法：等比放大到填满，超出部分居中裁掉。 */
+    /** 面板高度按远程画面的宽高比走，画面不拉伸，横向/纵向自动跟着变。 */
+    /** 按当前是否旋转，给 ImageView 一个"旋转 90° + 等比缩放居中"的矩阵。 */
     private void applyShotMatrix(android.graphics.Bitmap bitmap) {
         if (binding == null) return;
         android.widget.ImageView view = binding.padShot;
@@ -940,13 +936,12 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         int bh = bitmap.getHeight();
         if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
         if (!padRotate()) {
-            // 不旋转：CENTER_CROP 就是"等比放大到铺满、超出居中裁掉"，空白归零
-            view.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            view.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             view.setImageMatrix(null);
             return;
         }
         view.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
-        float scale = Math.max(vw / (float) bh, vh / (float) bw);
+        float scale = Math.min(vw / (float) bh, vh / (float) bw);
         android.graphics.Matrix matrix = new android.graphics.Matrix();
         matrix.postRotate(90, bw / 2f, bh / 2f);
         matrix.postScale(scale, scale, bw / 2f, bh / 2f);
