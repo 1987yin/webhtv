@@ -557,8 +557,13 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         left.bottomMargin = edge ? 0 : left.bottomMargin;
         if (edge) {
             // 镜像套了两层容器（padWrap + pad），两层的内边距和外边距都要清零，任何一层留着都贴不了边
+            // 远端横屏镜像旋转后的画面在竖容器里偏右：整块左移 5dp，宽度不变（不缩画面）
             left.setMarginStart(0);
             left.setMarginEnd(0);
+            binding.padWrap.setTranslationX(-com.fongmi.android.tv.utils.ResUtil.dp2px(5));
+            // 平移会让右缘越过 body 边界，关掉裁剪，画面右侧不会被削掉一条
+            binding.body.setClipChildren(false);
+            binding.body.setClipToPadding(false);
             binding.padWrap.setPadding(0, 0, 0, 0);
             binding.pad.setPadding(0, 0, 0, 0);
             android.view.ViewGroup.LayoutParams inner = binding.pad.getLayoutParams();
@@ -569,6 +574,10 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
                 innerMargin.topMargin = 0;
                 innerMargin.bottomMargin = 0;
             }
+        } else {
+            binding.padWrap.setTranslationX(0);
+            binding.body.setClipChildren(true);
+            binding.body.setClipToPadding(true);
         }
         binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, padBottom);
         binding.padWrap.setLayoutParams(left);
