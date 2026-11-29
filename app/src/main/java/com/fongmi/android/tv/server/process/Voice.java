@@ -1405,6 +1405,7 @@ public class Voice implements Process {
         // 音量只依赖前台界面和系统音频，不要求正在播放：暂停在首页也能调。
         if (isVolume(type)) return volume(type);
         PlaybackService service = Server.get().getService();
+        com.github.catvod.crawler.DebugLogStore.add("voice", "control 收到 type=" + type + " service=" + (service != null) + " activity=" + (App.activity() != null));
         if (service == null) return Nano.error(Response.Status.SERVICE_UNAVAILABLE, "no-playback");
         switch (type) {
             case "play" -> App.post(() -> service.player().play());

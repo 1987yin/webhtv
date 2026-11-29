@@ -498,6 +498,8 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         boolean collapsed = sheetMode && !sheetExpanded;
         binding.sheetHandle.setVisibility(sheetMode ? android.view.View.VISIBLE : android.view.View.GONE);
         binding.rightSide.setVisibility(collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        // 折叠/展开会改变画面可用高度，重算一次触摸板尺寸（折叠态铺到底，展开态给按键让位）
+        if (lastFrameW > 0 && lastFrameH > 0) binding.pad.post(() -> applyPadRatio(lastFrameW, lastFrameH));
     }
 
     /**
@@ -528,17 +530,16 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             moveFirstRowOut();
         } else {
             left.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
-            boolean full = binding.pad.getVisibility() == android.view.View.VISIBLE;
-            // 触摸板要看画面：面板铺满整屏，触摸板独占剩余高度，画面等比放大
-            left.height = full ? 0 : android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-            left.weight = full ? 1 : 0;
-            // 全屏时根容器、body 都要铺满，否则 weight 只在一个 wrap_content 的高度里分配，触摸板还是小的
+            // 触摸板要看画面：高度交给 applyPadRatio 按真实帧比例算，不再强制铺满整屏。
+            // 铺满 + fitCenter 会把画面缩在大容器中间，四周留一圈黑边，镜像反而变小。
+            left.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+            left.weight = 0;
             binding.getRoot().setLayoutParams(new android.widget.FrameLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    full ? android.view.ViewGroup.LayoutParams.MATCH_PARENT : android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
             android.widget.LinearLayout.LayoutParams bodyParams = (android.widget.LinearLayout.LayoutParams) body.getLayoutParams();
-            bodyParams.height = full ? 0 : android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-            bodyParams.weight = full ? 1 : 0;
+            bodyParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+            bodyParams.weight = 0;
             body.setLayoutParams(bodyParams);
             rightParams.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
             rightParams.weight = 0;
@@ -553,9 +554,9 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, binding.getRoot().getPaddingBottom());
         binding.padWrap.setLayoutParams(left);
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
-        if (padParams != null) {
-            boolean full = !landscape && left.weight == 1;
-            int want = full ? android.view.ViewGroup.LayoutParams.MATCH_PARENT : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(190);
+        if (padParams != null && (lastFrameW <= 0 || lastFrameH <= 0)) {
+            // 还没有帧尺寸时先用占位高度；拿到第一帧后由 applyPadRatio 按真实比例定高
+            int want = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(190);
             if (padParams.height != want) {
                 padParams.height = want;
                 binding.pad.setLayoutParams(padParams);
@@ -961,16 +962,13 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
 
     private void applyPadRatio(int width, int height) {
         if (binding == null) return;
-        android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
-        // 触摸板已经撑满剩余空间时不再按比例算高度（fitCenter 保持比例就够了）
-        if (padParams != null && padParams.height == android.view.ViewGroup.LayoutParams.MATCH_PARENT) return;
         android.content.res.Resources resources = safeResources();
         if (resources == null || width <= 0 || height <= 0) return;
         int padWidth = binding.pad.getWidth();
-        if (padWidth <= 0) padWidth = (int) (com.fongmi.android.tv.utils.ResUtil.dp2px(252) - com.fongmi.android.tv.utils.ResUtil.dp2px(32));
+        if (padWidth <= 0) padWidth = Math.max(1, resources.getDisplayMetrics().widthPixels - (int) com.fongmi.android.tv.utils.ResUtil.dp2px(32));
         int target = Math.round(padWidth * (padRotate() ? (width / (float) height) : (height / (float) width)));
         int min = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(90);
-        int max = (int) (resources.getDisplayMetrics().heightPixels * (padRotate() ? 0.46f : 0.55f));
+        int max = padMaxHeight();
         target = Math.max(min, Math.min(max, target));
         android.view.ViewGroup.LayoutParams params = binding.pad.getLayoutParams();
         if (params != null && params.height != target) {
@@ -982,6 +980,37 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
                 if (drawable instanceof android.graphics.drawable.BitmapDrawable) applyShotMatrix(((android.graphics.drawable.BitmapDrawable) drawable).getBitmap());
             });
         }
+    }
+
+    /**
+     * 触摸板最多能长到多高。
+     *
+     * <p>折叠态（没有按键区、只剩画面）直接铺到屏幕底部——以前这里卡死 0.46 屏高，
+     * 竖屏看横屏画面时旋转后的画幅被压成一条，左右各白一大片，画面白白浪费空间。
+     * 展开态要留出下面的按键区，仍按原来的比例上限，避免把按键挤出屏幕。
+     */
+    private int padMaxHeight() {
+        int fallback = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(240);
+        android.content.res.Resources resources = safeResources();
+        if (resources == null || binding == null || binding.padWrap == null) return fallback;
+        int screen = resources.getDisplayMetrics().heightPixels;
+        boolean collapsed = !landscape && binding.rightSide != null && binding.rightSide.getVisibility() == android.view.View.GONE;
+        int[] location = new int[2];
+        binding.padWrap.getLocationOnScreen(location);
+        int top = location[1] > 0 ? location[1] : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(140);
+        int below;
+        if (collapsed) {
+            // 折叠态底部还留着拖拽把手和媒体行
+            below = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(96);
+        } else {
+            // 展开态不能把下面的按键区挤出屏幕：按按键区实测高度留位置，没测到时给个保守值
+            int keys = binding.rightSide != null && binding.rightSide.getHeight() > 0 ? binding.rightSide.getHeight() : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(280);
+            below = keys + (int) com.fongmi.android.tv.utils.ResUtil.dp2px(8);
+        }
+        int max = screen - top - binding.getRoot().getPaddingBottom() - below;
+        int floor = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(160);
+        // 窄上限（原来卡 0.46 屏高）会把旋转后的画幅压成一条，这里只在确实装不下时才往下收
+        return Math.max(floor, Math.min(max, (int) (screen * 0.82f)));
     }
 
     private Frame shot(String target) {
