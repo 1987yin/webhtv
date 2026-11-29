@@ -108,6 +108,8 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private final java.util.List<int[]> pendingMoves = new java.util.ArrayList<>();
     private long lastFlushAt;
     private String targetOrientation = "landscape";
+    /** 上一次触摸板高度实测的结果，用来避免同值重复打日志。 */
+    private int lastPadFitKey = -1;
     private int lastFrameW;
     private int lastFrameH;
     /** 一帧还在路上就不要再排第二帧，否则断网/离线的设备会把单帧线程堵死。 */
@@ -498,6 +500,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         boolean collapsed = sheetMode && !sheetExpanded;
         binding.sheetHandle.setVisibility(sheetMode ? android.view.View.VISIBLE : android.view.View.GONE);
         binding.rightSide.setVisibility(collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        fitPadToBody();
     }
 
     /**
@@ -566,7 +569,61 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         stackButtons(binding.rowFirst, false, 38, 6);
         stackButtons(binding.rowSecond, landscape, 38, 6);
         applyWindowWidth(landscape);
+        fitPadToBody();
         if (lastFrameW > 0 && lastFrameH > 0) binding.pad.post(() -> applyPadRatio(lastFrameW, lastFrameH));
+    }
+
+    /**
+     * 触摸板高度按 body 实测高度减去同层其它可见块来定，不靠 weight 推断。
+     *
+     * <p>weight 只有在父的高度已经确定时才能分到空间：父是 wrap_content 时它分到 0，
+     * 结果就是画面按自己的比例定高、下面留一大片空。这里直接用实测值兜住，
+     * 折叠/展开、切端、换分辨率都会重算。
+     */
+    private void fitPadToBody() {
+        if (binding == null || landscape) return;
+        final android.view.View root = binding.getRoot();
+        binding.body.post(() -> {
+            if (binding == null || landscape) return;
+            if (binding.pad.getVisibility() != android.view.View.VISIBLE) return;
+            int bodyH = binding.body.getHeight();
+            if (bodyH <= 0) return;
+            int used = 0;
+            for (int i = 0; i < binding.body.getChildCount(); i++) {
+                android.view.View child = binding.body.getChildAt(i);
+                if (child == binding.padWrap || child.getVisibility() != android.view.View.VISIBLE) continue;
+                android.view.ViewGroup.LayoutParams childLp = child.getLayoutParams();
+                int own = child.getHeight();
+                if (childLp instanceof android.widget.LinearLayout.LayoutParams) {
+                    android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) childLp;
+                    own += lp.topMargin + lp.bottomMargin;
+                }
+                used += own;
+            }
+            int want = Math.max(0, bodyH - used);
+            android.view.ViewGroup.LayoutParams wrapLp = binding.padWrap.getLayoutParams();
+            if (wrapLp instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) wrapLp;
+                if (lp.height != want || lp.weight != 0) {
+                    lp.height = want;
+                    lp.weight = 0;
+                    binding.padWrap.setLayoutParams(lp);
+                }
+            }
+            android.view.ViewGroup.LayoutParams padLp = binding.pad.getLayoutParams();
+            if (padLp != null && padLp.height != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+                padLp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                binding.pad.setLayoutParams(padLp);
+            }
+            int logKey = bodyH * 1000 + want;
+            if (logKey != lastPadFitKey) {
+                lastPadFitKey = logKey;
+                com.github.catvod.crawler.DebugLogStore.add("voice", "触摸板实测 root=" + root.getHeight()
+                        + " body=" + bodyH + " 其它占用=" + used + " 画面可用=" + want
+                        + " 画面=" + binding.pad.getHeight() + " 帧=" + lastFrameW + "x" + lastFrameH
+                        + " 旋转=" + padRotate());
+            }
+        });
     }
 
     /** 横屏时「返回/菜单/首页」铺到画面正下方一整行，右侧窄栏只留四个指令按钮。 */
