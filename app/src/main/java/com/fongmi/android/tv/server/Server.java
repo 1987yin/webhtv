@@ -1,7 +1,14 @@
 package com.fongmi.android.tv.server;
 
+import android.content.Context;
+import android.content.Intent;
+
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.service.MainProcessService;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.player.PlaybackRouteRegistry;
+import com.fongmi.android.tv.utils.AppExitGuard;
+import com.fongmi.android.tv.utils.CrashReport;
 import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
@@ -14,6 +21,11 @@ import java.net.SocketException;
 import java.util.Collections;
 
 public class Server {
+
+    private static final int UNKNOWN = 0;
+    private static final int PUBLIC = 1;
+    private static final int HELPER = 2;
+    private static volatile int role = UNKNOWN;
 
     private volatile PlaybackService service;
     private volatile Nano nano;
@@ -154,8 +166,19 @@ public class Server {
     }
 
     public synchronized void start() {
+        // 用户按返回键退出过：任何后台组件（JobService/WorkManager/广播）把进程拉起来时，
+        // 都不许再开 HTTP 服务，否则就成了"退出了又复活、还没有界面"。
+        // 界面真正打开时 HomeActivity 会先清标记，再走正常启动。
+        if (AppExitGuard.pending()) {
+            SpiderDebug.log("server", "skip start: user exited");
+            return;
+        }
         if (nano != null) {
-            if (lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
+            if (isPublicProcess() && lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
+            return;
+        }
+        if (!isPublicProcess()) {
+            startHelper();
             return;
         }
         for (int i = LanTlsPolicy.FIRST_HTTP_PORT; i <= LanTlsPolicy.LAST_HTTP_PORT; i++) {
@@ -166,6 +189,9 @@ public class Server {
                 if (routeRegistration != null) routeRegistration.close();
                 routeRegistration = PlaybackRouteRegistry.registerAppService(i, PlaybackRouteRegistry.AppOwner.MAIN_SERVER);
                 startLan(nano, i + LanTlsPolicy.PORT_OFFSET);
+                // 端口在同步启动成功后才公布给辅助进程；写盘是同步的，子进程随后启动一定读得到。
+                ServerPortStore.write(App.get(), i);
+                startAnchor();
                 SpiderDebug.log("server", "started port=%d", i);
                 break;
             } catch (Throwable e) {
@@ -175,6 +201,80 @@ public class Server {
             }
         }
         if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998");
+    }
+
+    /**
+     * 只有默认进程对外提供服务，也只有它能占 9978..9998 段并开 TLS 接收。
+     * <p>
+     * 其余进程（:origin、:node、:origin_node、:playback_recovery、:error_activity）同样会在
+     * Application.onCreate 里走到这里，以前它们也按 9978 起顺序试端口：谁先起谁拿 9978，
+     * 默认进程只能 9979。手机扫描按端口逐个试，命中 9978 后就把 9978 当设备地址，
+     * 再按 9978 + 1000 去握手，而真正开着接收端的是 9979 那个实例——于是永远「只有重试」，
+     * 接收端一条日志都收不到。辅助进程改为复用主进程端口，不再自己开服务。
+     */
+    public static boolean isPublicProcess() {
+        return processRole() == PUBLIC;
+    }
+
+    private static int processRole() {
+        int cached = role;
+        if (cached != UNKNOWN) return cached;
+        int resolved;
+        try {
+            App app = App.get();
+            resolved = app == null || CrashReport.isMainProcess(app) ? PUBLIC : HELPER;
+        } catch (Throwable ignored) {
+            // 判定失败时按旧行为处理：宁可多占一个公共端口，也不要让主进程失去对外服务。
+            resolved = PUBLIC;
+        }
+        role = resolved;
+        return resolved;
+    }
+
+    /** 主进程的存活锚点：辅助进程绑定它判死，主进程结束后所有子进程跟着结束。 */
+    public static void startAnchor() {
+        try {
+            App app = App.get();
+            if (app == null) return;
+            app.startService(new Intent(app, MainProcessService.class));
+        } catch (Throwable e) {
+            SpiderDebug.log("server", "anchor start failed error=%s", e.toString());
+        }
+    }
+
+    /**
+     * 辅助进程只取主进程已经公布的真实端口，同步读、不做轮询，也不再自己绑 9978..9998 段。
+     * 主进程不在时端口读不到，进程会被 {@link HelperProcessGuard} 结束，所以这里不需要兜底服务。
+     */
+    private void startHelper() {
+        int port = ServerPortStore.read(App.get());
+        if (port <= 0) {
+            SpiderDebug.log("server", "helper has no main port yet");
+            return;
+        }
+        Proxy.set(port);
+        SpiderDebug.log("server", "helper reuses main port=%d", port);
+    }
+
+    /** 主进程退出时通知子进程的所有组件停下，返回键退出用它做“绝对结束”的前半段。 */
+    public static void stopChildren(android.content.Context context) {
+        if (context == null) return;
+        stop(context, com.fongmi.android.tv.node.NodeService.class);
+        stop(context, com.fongmi.android.tv.playback.origin.OriginSessionService.class);
+        stop(context, com.fongmi.android.tv.node.OriginNodeService.class);
+        stop(context, com.fongmi.android.tv.service.PlaybackService.class);
+        stop(context, com.fongmi.android.tv.service.ManageService.class);
+        stop(context, com.fongmi.android.tv.remote.RemoteAgentService.class);
+        stop(context, com.fongmi.android.tv.share.SmbShareService.class);
+        stop(context, com.fongmi.android.tv.lab.LabRuntimeService.class);
+        stop(context, com.fongmi.android.tv.download.DownloadService.class);
+    }
+
+    private static void stop(android.content.Context context, Class<?> service) {
+        try {
+            context.stopService(new Intent(context, service));
+        } catch (Throwable ignored) {
+        }
     }
 
     private void startLan(Nano expected, int port) {
@@ -224,6 +324,8 @@ public class Server {
         manage = false;
         service = null;
         stopNow();
+        // 只有主进程公布端口；它退出后旧端口必须作废，否则下一次子进程会拿过期端口去连。
+        if (isPublicProcess()) ServerPortStore.clear(App.get());
     }
 
     private void stopNow() {

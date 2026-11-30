@@ -18,6 +18,7 @@ import androidx.core.os.HandlerCompat;
 
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.server.HelperProcessGuard;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.proxy.MultiThreadProxy;
 import com.fongmi.android.tv.cache.CacheScheduler;
@@ -264,8 +265,10 @@ public class App extends Application implements Application.ActivityLifecycleCal
         super.onCreate();
         // 与 fish 完全一致的第一行：先起本地代理服务。./ 与 clan:// 链接经 UrlUtil.convert
         // 转成 http://127.0.0.1:<port>/...，端口无效时 PQ 源 jar/ext 会拿到坏地址加载失败。
-        // 连恢复进程也起服务（fish 如此），且 getAddress 侧另有端口无效自愈兜底。
+        // 只有默认进程真正起服务并把端口同步写出来，其余进程同步读这个端口复用；
+        // 崩溃页与恢复页（lightweightProcess）不装存活守卫，它们本就是主进程死后的现场。
         Server.get().start();
+        if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;
         PlaybackMemoryMonitor.process().initialize(this);

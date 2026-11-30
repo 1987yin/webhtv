@@ -67,6 +67,7 @@ import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
 import com.fongmi.android.tv.ui.presenter.ProgressPresenter;
 import com.fongmi.android.tv.ui.presenter.VodPresenter;
+import com.fongmi.android.tv.utils.AppExitGuard;
 import com.fongmi.android.tv.utils.Clock;
 import com.fongmi.android.tv.utils.CrashRestartMode;
 import com.fongmi.android.tv.utils.PreviousProcessCrashRecovery;
@@ -157,6 +158,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.Theme_App);
         super.onCreate(savedInstanceState);
+        // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
+        AppExitGuard.clear();
+        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
+        Server.get().start();
+        Server.startAnchor();
         if (Prefers.getBoolean("skip_startup", false)) {
             Prefers.remove("skip_startup");
             mStartupActionDone = true;
@@ -1156,11 +1162,18 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
      * 想进后台请用 Home 键，返回键即真正退出。
      */
     private void confirmExitHome() {
+        // 返回键即真正退出，要求“结束它一切工作”：先停子进程组件，再停本进程服务，最后结束进程。
+        // 顺序不能反——先把自己杀掉，就没人去通知 :node / :origin / :origin_node 停了。
+        // 先立"用户退出"标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+        // 服务 onStartCommand 看到这个标记就 stopSelf，否则会"退出了又复活、还没界面"。
+        AppExitGuard.mark();
+        Server.stopChildren(this);
+        Server.get().shutdown();
         finish();
-        Task.execute(() -> {
+        App.post(() -> {
             Process.killProcess(Process.myPid());
             System.exit(0);
-        });
+        }, 300);
     }
 
     @Override

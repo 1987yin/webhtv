@@ -2,8 +2,10 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
@@ -116,9 +118,13 @@ public final class LanPairingDialog {
         outlineButton(generate);
         outlineButton(devices);
         outlineButton(revokeAll);
-        AlertDialog dialog = builder.setTitle(R.string.lan_pairing_entry).setView(LanRemotePairDialog.scroll(content))
+        ScrollView scroll = LanRemotePairDialog.scroll(content);
+        AlertDialog dialog = builder.setTitle(R.string.lan_pairing_entry).setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null).create();
         if (!LanRemotePairDialog.open(owner, dialog, refresh)) return;
+        // 遥控器进来时焦点原本落在可选中/可聚焦的说明文字上，要连按几次方向键才走到第一个开关。
+        // 这里直接把焦点放到“接收端开关”上，进页面按一下上下左右就能操作。
+        focusFirst(dialog, scroll, content, enabled);
 
         class Manager {
             void run(Operation operation) {
@@ -243,6 +249,23 @@ public final class LanPairingDialog {
             if (name != null) labels[i] = name + " · " + ids[i];
         }
         return labels;
+    }
+
+    /**
+     * 打开后把焦点放到第一个可操作的开关上。
+     * <p>
+     * 弹窗内容里的状态、策略说明、本机地址都是可选中文字，遥控器从第一个可聚焦控件开始按，
+     * 要按三次方向键才落到按钮上。这里在布局完成后再请求一次焦点，并把该行滚到可见区域。
+     */
+    private static void focusFirst(AlertDialog dialog, ScrollView scroll, View row, View target) {
+        View decor = dialog.getWindow() == null ? null : dialog.getWindow().getDecorView();
+        if (decor == null) return;
+        decor.post(() -> {
+            if (!dialog.isShowing() || !target.isVisibleToUser()) return;
+            target.requestFocus();
+            scroll.requestChildRectangleOnScreen(row,
+                    new Rect(target.getLeft(), target.getTop(), target.getRight(), target.getBottom()), false);
+        });
     }
 
     private static WebHtvAlertDialogBuilder builder(Context context) {
