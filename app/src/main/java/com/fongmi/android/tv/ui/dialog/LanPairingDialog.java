@@ -261,7 +261,7 @@ public final class LanPairingDialog {
         View decor = dialog.getWindow() == null ? null : dialog.getWindow().getDecorView();
         if (decor == null) return;
         decor.post(() -> {
-            if (!dialog.isShowing() || !target.isVisibleToUser()) return;
+            if (!dialog.isShowing() || !target.isShown()) return;
             target.requestFocus();
             scroll.requestChildRectangleOnScreen(row,
                     new Rect(target.getLeft(), target.getTop(), target.getRight(), target.getBottom()), false);
