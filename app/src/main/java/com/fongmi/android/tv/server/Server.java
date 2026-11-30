@@ -34,6 +34,8 @@ public class Server {
     private volatile String lanError = "";
     private long lanGeneration;
     private boolean lanStarting;
+    /** 端口绑定进行中：同线程重入（synchronized 可重入）会再跑一遍循环，必须挡住。 */
+    private boolean starting;
     private volatile boolean manage;
     private PlaybackRouteRegistry.Registration routeRegistration;
 
@@ -177,22 +179,39 @@ public class Server {
             if (isPublicProcess() && lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
             return;
         }
-        // 真正要起服务时才留痕（含 pid），否则事后无法判断"第二个端口"是哪个进程开的。
-        SpiderDebug.log("server", "start begin role=%s pid=%d", isPublicProcess() ? "public" : "helper", android.os.Process.myPid());
-        if (!isPublicProcess()) {
-            startHelper();
+        // 已经在绑定过程中又被调进来：同线程重入时 synchronized 不拦，会再跑一遍循环，
+        // 第二个循环绑不上自己刚占的 9978（EADDRINUSE），于是又绑 9979——一个进程两个端口。
+        if (starting) {
+            SpiderDebug.log("server", "start reentered, ignored pid=%d caller=%s", android.os.Process.myPid(), caller());
             return;
         }
-        for (int i = LanTlsPolicy.FIRST_HTTP_PORT; i <= LanTlsPolicy.LAST_HTTP_PORT; i++) {
+        // 先把"正在启动"立起来：重入可能就发生在下面这条日志里（日志初始化会回调进本类）。
+        starting = true;
+        try {
+            // 真正要起服务时才留痕（含 pid），否则事后无法判断"第二个端口"是哪个进程开的。
+            SpiderDebug.log("server", "start begin role=%s pid=%d", isPublicProcess() ? "public" : "helper", android.os.Process.myPid());
+            if (!isPublicProcess()) {
+                startHelper();
+                return;
+            }
+            for (int i = LanTlsPolicy.FIRST_HTTP_PORT; i <= LanTlsPolicy.LAST_HTTP_PORT; i++) {
+            Nano candidate = null;
             try {
-                nano = new Nano(i);
-                nano.start(500);
+                candidate = new Nano(i);
+                candidate.start(500);
             } catch (Throwable e) {
                 // 只有"没绑上"才换下一个端口：多半是被别的程序占了。
-                nano = null;
+                if (candidate != null) {
+                    try {
+                        candidate.stop();
+                    } catch (Throwable ignored) {
+                    }
+                }
                 SpiderDebug.log("server", "port bind failed port=%d pid=%d error=%s", i, android.os.Process.myPid(), e.toString());
                 continue;
             }
+            // 绑上之后才公布给本进程：用局部变量接住，避免重入时把字段覆盖成另一个实例。
+            nano = candidate;
             // 绑上就算定下来了。后面的登记、写盘、锚点任一步抛异常都不能再试下一个端口——
             // 旧写法在这里只把 nano 置空、不关已经绑上的 socket，循环会接着绑 9979，
             // 于是同一个进程同时监听 9978 和 9979：Proxy 记的是 9979（页面显示 9979），
@@ -221,6 +240,23 @@ public class Server {
             break;
         }
         if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998");
+        } finally {
+            starting = false;
+        }
+    }
+
+    /** 重入定位用：只要最近几层调用就够，完整栈对排查没有增量价值。 */
+    private static String caller() {
+        StringBuilder builder = new StringBuilder();
+        try {
+            StackTraceElement[] stack = new Throwable().getStackTrace();
+            for (int i = 2; i < stack.length && i < 8; i++) {
+                if (builder.length() > 0) builder.append(" <- ");
+                builder.append(stack[i].getClassName()).append('#').append(stack[i].getMethodName());
+            }
+        } catch (Throwable ignored) {
+        }
+        return builder.toString();
     }
 
     /**
