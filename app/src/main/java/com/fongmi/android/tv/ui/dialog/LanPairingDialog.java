@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -94,6 +95,9 @@ public final class LanPairingDialog {
         TextView status = LanRemotePairDialog.text(content, false);
         TextView policy = LanRemotePairDialog.text(content, false);
         policy.setText(R.string.lan_pairing_policy);
+        // 电视常有线/无线并存，只有一个地址能被手机访问；把本机全部地址摆出来便于核对
+        TextView address = LanRemotePairDialog.text(content, true);
+        address.setText(context.getString(R.string.lan_pairing_address, Server.get().getAddresses()));
         MaterialSwitch enabled = new MaterialSwitch(context);
         enabled.setText(R.string.lan_pairing_toggle);
         content.addView(enabled);
@@ -105,13 +109,13 @@ public final class LanPairingDialog {
         TextView digest = LanRemotePairDialog.text(content, true);
         MaterialButton devices = button(content, R.string.lan_pairing_entry);
         MaterialButton revokeAll = button(content, R.string.lan_pairing_revoke_all);
-        // 电视端这几个控件走遥控器焦点，默认样式只有开关本体/按钮文字，停在哪个控件上看不出来；
-        // 与其它弹窗一致：焦点态给整行浅色底 + 描边。
-        focusable(enabled);
-        focusable(writes);
-        focusable(generate);
-        focusable(devices);
-        focusable(revokeAll);
+        // 电视端走遥控器焦点，但只加外框、不铺底色：铺浅底会把开关文字和按钮文字压住，
+        // 反而比原对话框更难看清。按钮保留原有填充外观，只在聚焦时描边。
+        outlineSwitch(enabled);
+        outlineSwitch(writes);
+        outlineButton(generate);
+        outlineButton(devices);
+        outlineButton(revokeAll);
         AlertDialog dialog = builder.setTitle(R.string.lan_pairing_entry).setView(LanRemotePairDialog.scroll(content))
                 .setNegativeButton(android.R.string.cancel, null).create();
         if (!LanRemotePairDialog.open(owner, dialog, refresh)) return;
@@ -252,13 +256,22 @@ public final class LanPairingDialog {
         return button;
     }
 
-    private static void focusable(View view) {
+    /** 开关：焦点只画外框，不给整块浅底——浅底会把开关里的文字压住。 */
+    private static void outlineSwitch(View view) {
         if (!Util.isLeanback()) return;
         view.setFocusable(true);
-        view.setBackgroundResource(R.drawable.selector_dialog_switch);
-        int horizontal = ResUtil.dp2px(14);
-        int vertical = ResUtil.dp2px(8);
+        view.setBackgroundResource(R.drawable.selector_lan_focus);
+        int horizontal = ResUtil.dp2px(12);
+        int vertical = ResUtil.dp2px(6);
         view.setPadding(horizontal, vertical, horizontal, vertical);
+    }
+
+    /** 按钮：保留原本的填充外观，只在聚焦时加一圈描边。 */
+    private static void outlineButton(MaterialButton button) {
+        if (!Util.isLeanback()) return;
+        button.setFocusable(true);
+        button.setStrokeColor(ColorStateList.valueOf(0xFF1A73E8));
+        button.setOnFocusChangeListener((v, focused) -> ((MaterialButton) v).setStrokeWidth(ResUtil.dp2px(focused ? 2 : 0)));
     }
 
     private interface Operation {
