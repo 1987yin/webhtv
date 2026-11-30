@@ -288,7 +288,13 @@
         而该属性在本主题里已改成固定深色），所以形状不变、只变配色。
     -->
     <style name="Theme.WebHTV.Dialog.Wallpaper" parent="Theme.WebHTV.Dialog">
-        <item name="android:windowBackground">@color/webhtv_wall_dialog_surface</item>
+        <!-- 蒙层深度与其它页面手动设置的 0.55 对齐，避免同一个应用两种压暗程度。 -->
+        <item name="android:backgroundDimAmount">0.55</item>
+        <!--
+            窗口背景必须透明。此前这里填的是不透明面板色，窗口本身是矩形，
+            圆角面板盖在方角底色上，四角就会露出方块——看起来像"没有圆角"。
+        -->
+        <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:colorBackground">@color/webhtv_wall_dialog_surface</item>
         <item name="android:textColorPrimary">@color/webhtv_wall_dialog_on_surface</item>
         <item name="android:textColorSecondary">@color/webhtv_wall_dialog_on_surface_variant</item>

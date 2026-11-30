@@ -184,6 +184,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
         status = new TextView(this);
         status.setTextColor(onSurfaceVariant);
         status.setTextSize(14);
+        // 只做一行提示：文案变长时省略而不是折行，避免把列表往下挤。
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setPadding(dp(8), dp(12), dp(8), dp(12));
         root.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
@@ -577,7 +580,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         for(String value:favorites) { String[] p=value.split("\\n",4);
             if(p.length==4) labels.add((p[3].equals("D")?"📁  ":"★  ")+p[0]+" / "+p[1]+" / "+p[2]); }
         setItems(labels);
-        setStatus(favorites.isEmpty()?"收藏夹为空":(isTvDevice()?"短按打开，菜单键取消收藏":"短按打开，长按取消收藏"));
+        setStatus(favorites.isEmpty()?"收藏夹为空":(isTvDevice()?"点击打开，菜单键调出操作菜单":"点击打开，长按调出操作菜单"));
     }
     private void openFavorite(int position) {
         List<String> values=new ArrayList<>(favorites);
