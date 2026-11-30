@@ -12,6 +12,8 @@ public class Server {
     private volatile PlaybackService service;
     private volatile Nano nano;
     private volatile LanTlsServer lan;
+    /** 上一次启动 TLS 接收失败的原因；用于在「局域网控制授权」里显示具体原因，不再静默失败。 */
+    private volatile String lanError = "";
     private long lanGeneration;
     private boolean lanStarting;
     private volatile boolean manage;
@@ -49,6 +51,10 @@ public class Server {
     public String getLanFingerprint() {
         LanTlsServer ready = lan;
         return ready == null ? "" : ready.fingerprint;
+    }
+
+    public String getLanError() {
+        return lanError;
     }
 
     public String getAddress() {
@@ -116,9 +122,12 @@ public class Server {
                     if (nano != expected || lanGeneration != generation) return;
                     candidate.start(LanTlsPolicy.HEADER_TIMEOUT_MS);
                     lan = candidate;
+                    lanError = "";
                     candidate = null;
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                lanError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                SpiderDebug.log("lan", "TLS 接收未启动：%s", lanError);
             } finally {
                 try {
                     if (candidate != null) candidate.stop();

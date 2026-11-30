@@ -66,7 +66,7 @@ public final class LanPairingDialog {
         boolean enabled = controller.isEnabled();
         List<String> ids = new ArrayList<>(controller.partners().keySet());
         Collections.sort(ids);
-        return new Snapshot(enabled, LanPeerStore.isLocalWriteEnabled(), fingerprint(), ids);
+        return new Snapshot(enabled, LanPeerStore.isLocalWriteEnabled(), fingerprint(), Server.get().getLanError(), ids);
     }
 
     private static String fingerprint() {
@@ -76,7 +76,12 @@ public final class LanPairingDialog {
 
     private static String state(Context context, Snapshot snapshot) {
         if (!snapshot.enabled) return context.getString(R.string.lan_pairing_disabled);
-        return context.getString(snapshot.fingerprint.isEmpty() ? R.string.lan_pairing_not_ready : R.string.lan_pairing_enabled, snapshot.ids.size());
+        if (snapshot.fingerprint.isEmpty()) {
+            // 证书没起来时把真实原因给出来，别只说“未就绪”：精简固件上常见的是 Keystore 不可用。
+            return snapshot.error.isEmpty() ? context.getString(R.string.lan_pairing_not_ready)
+                    : context.getString(R.string.lan_pairing_not_ready_reason, snapshot.error);
+        }
+        return context.getString(R.string.lan_pairing_enabled, snapshot.ids.size());
     }
 
     private static void show(FragmentActivity activity, LifecycleOwner owner, Runnable refresh) {
@@ -242,7 +247,7 @@ public final class LanPairingDialog {
         Result run();
     }
 
-    private record Snapshot(boolean enabled, boolean localWrite, String fingerprint, List<String> ids) {
+    private record Snapshot(boolean enabled, boolean localWrite, String fingerprint, String error, List<String> ids) {
     }
 
     private record Result(String code, boolean preparing, int revoked) {

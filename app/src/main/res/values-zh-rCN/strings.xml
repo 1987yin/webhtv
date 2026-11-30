@@ -3405,4 +3405,5 @@
     <string name="intro_skip_kind_advertisement">片内广告</string>
     <string name="intro_skip_kind_intermission">中场休息</string>
     <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
+    <string name="lan_pairing_not_ready_reason">接收端证书未就绪：%1$s</string>
 </resources>

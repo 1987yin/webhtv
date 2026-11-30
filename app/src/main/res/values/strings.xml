@@ -3416,4 +3416,5 @@
     <string name="intro_skip_kind_advertisement">In-video ad</string>
     <string name="intro_skip_kind_intermission">Intermission</string>
     <string name="intro_skip_kind_post_credits">Post-credits</string>
+    <string name="lan_pairing_not_ready_reason">Receiver certificate not ready: %1$s</string>
 </resources>
