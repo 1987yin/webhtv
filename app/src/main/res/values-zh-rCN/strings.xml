@@ -23,6 +23,8 @@
     <string name="detail_type">类型：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">导演：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">演员：<xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_actor_all">演员（全部）</string>
+    <string name="detail_director_all">导演（全部）</string>
     <string name="detail_content">简介：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">简介</string>
     <string name="detail_episode">选集</string>

@@ -24,6 +24,8 @@
     <string name="detail_type">Type: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">Director: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">Actor: <xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_actor_all">All actors</string>
+    <string name="detail_director_all">All directors</string>
     <string name="detail_content">Summary: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">Summary</string>
     <string name="detail_episode">Episode</string>

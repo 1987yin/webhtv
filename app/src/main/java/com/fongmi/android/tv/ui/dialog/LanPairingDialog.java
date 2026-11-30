@@ -18,6 +18,8 @@ import com.fongmi.android.tv.server.LanPeerStore;
 import com.fongmi.android.tv.server.LanPeers;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
 import com.google.android.material.button.MaterialButton;
@@ -103,6 +105,13 @@ public final class LanPairingDialog {
         TextView digest = LanRemotePairDialog.text(content, true);
         MaterialButton devices = button(content, R.string.lan_pairing_entry);
         MaterialButton revokeAll = button(content, R.string.lan_pairing_revoke_all);
+        // 电视端这几个控件走遥控器焦点，默认样式只有开关本体/按钮文字，停在哪个控件上看不出来；
+        // 与其它弹窗一致：焦点态给整行浅色底 + 描边。
+        focusable(enabled);
+        focusable(writes);
+        focusable(generate);
+        focusable(devices);
+        focusable(revokeAll);
         AlertDialog dialog = builder.setTitle(R.string.lan_pairing_entry).setView(LanRemotePairDialog.scroll(content))
                 .setNegativeButton(android.R.string.cancel, null).create();
         if (!LanRemotePairDialog.open(owner, dialog, refresh)) return;
@@ -241,6 +250,15 @@ public final class LanPairingDialog {
         button.setText(label);
         content.addView(button);
         return button;
+    }
+
+    private static void focusable(View view) {
+        if (!Util.isLeanback()) return;
+        view.setFocusable(true);
+        view.setBackgroundResource(R.drawable.selector_dialog_switch);
+        int horizontal = ResUtil.dp2px(14);
+        int vertical = ResUtil.dp2px(8);
+        view.setPadding(horizontal, vertical, horizontal, vertical);
     }
 
     private interface Operation {
