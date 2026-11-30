@@ -303,7 +303,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 row.setMinHeight(dp(48));
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(20), dp(12), dp(20), dp(12));
-                row.setTextColor(isDangerousItem(label) ? themeColor(com.google.android.material.R.attr.colorError) : themeColor(com.google.android.material.R.attr.colorOnSurface));
+                row.setTextColor(isDangerousItem(label)
+                        ? themeColor(android.R.attr.colorError, themeColor(com.google.android.material.R.attr.colorOnSurface))
+                        : themeColor(com.google.android.material.R.attr.colorOnSurface));
                 TypedValue ripple = new TypedValue();
                 getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
                 row.setBackgroundResource(ripple.resourceId);
@@ -376,9 +378,14 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     /** 从当前主题解析 ?attr 颜色：弹窗内控件要跟系统暗/亮同一套配色，不能再钉死固定色。 */
     private int themeColor(int attr) {
+        return themeColor(attr, Color.WHITE);
+    }
+
+    /** 同上，但属性在当前主题里没有绑定时退回指定颜色（android 侧属性可能整体缺省）。 */
+    private int themeColor(int attr, int fallback) {
         TypedValue value = new TypedValue();
         if (getTheme().resolveAttribute(attr, value, true)) return value.data;
-        return Color.WHITE;
+        return fallback;
     }
 
     private int dp(int value) {
@@ -1371,7 +1378,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         CheckBox save = new CheckBox(this);
         save.setText(R.string.smb_save_login);
         save.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface));
-        save.setButtonTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorPrimary)));
+        save.setButtonTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurface)));
         save.setChecked(stored != null);
         save.setPadding(0, dp(6), 0, 0);
         form.addView(save);
