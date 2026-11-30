@@ -113,6 +113,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private LinearLayout root;
     private TextView title;
     private TextView status;
+    /** 顶部三个入口按钮里参与高亮的两个（关闭不参与）。 */
+    private MaterialButton favoritesButton;
+    private MaterialButton hiddenButton;
     private ListView list;
     private SmbRowAdapter adapter;
     /** 图片预览点击分区用：最后一次按下/抬起的横坐标。 */
@@ -184,9 +187,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
         MaterialButton back = themedButton("关闭");
         back.setOnClickListener(v -> finish());
-        MaterialButton favoritesButton = themedButton("收藏夹");
+        favoritesButton = themedButton("收藏夹");
         favoritesButton.setOnClickListener(v -> showFavorites());
-        MaterialButton hiddenButton = themedButton("显示隐藏");
+        hiddenButton = themedButton("显示隐藏");
         hiddenButton.setOnClickListener(v -> requestShowHiddenItems());
         back.setId(View.generateViewId());
         favoritesButton.setId(View.generateViewId());
@@ -1011,10 +1014,26 @@ public class SmbBrowserActivity extends AppCompatActivity {
         status.setText(value == null ? "" : value);
     }
 
+    /** 当前停留在收藏夹/显示隐藏时，对应按钮整块变亮；回到浏览态就都不亮。 */
+    private void updateStageHighlight() {
+        int stage = viewStage();
+        highlightStageButton(favoritesButton, stage == 1);
+        highlightStageButton(hiddenButton, stage == 2);
+    }
+
+    private void highlightStageButton(MaterialButton button, boolean active) {
+        if (button == null) return;
+        int color = getColor(active
+                ? R.color.webhtv_wall_dialog_control_active
+                : R.color.webhtv_wall_dialog_control);
+        button.setBackgroundTintList(ColorStateList.valueOf(color));
+    }
+
     private void setItems(List<String> values) {
         List<SmbRowAdapter.Row> rows = new ArrayList<>();
         if (values != null) for (String value : values) rows.add(SmbRowAdapter.Row.fromLabel(value));
         adapter.setRows(rows);
+        updateStageHighlight();
     }
 
     private boolean isOwnShareHost(String value) {

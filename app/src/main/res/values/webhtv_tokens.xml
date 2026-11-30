@@ -211,6 +211,8 @@
     <color name="webhtv_wall_dialog_on_surface">#FFFFFF</color>
     <color name="webhtv_wall_dialog_on_surface_variant">#D9FFFFFF</color>
     <color name="webhtv_wall_dialog_control">#33FFFFFF</color>
+    <!-- 顶部入口按钮当前所在的视图：底色抬到 40% 白，回到浏览态时换回 20% 白。 -->
+    <color name="webhtv_wall_dialog_control_active">#66FFFFFF</color>
     <color name="webhtv_wall_dialog_outline_variant">#26FFFFFF</color>
     <color name="webhtv_wall_scrim">#4D000000</color>
 </resources>
