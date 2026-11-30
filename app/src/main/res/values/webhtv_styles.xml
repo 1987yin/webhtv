@@ -318,7 +318,21 @@
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.WebHTV.Dialog.Wallpaper</item>
     </style>
 
+    <!-- 标题与正文按语音遥控器面板的字号来：Material 默认标题 24sp 在这套界面里偏大。 -->
+    <style name="TextAppearance.WebHTV.DialogTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/webhtv_wall_dialog_on_surface</item>
+    </style>
+
+    <style name="TextAppearance.WebHTV.DialogBody" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/webhtv_wall_dialog_on_surface</item>
+    </style>
+
     <style name="ThemeOverlay.WebHTV.Dialog.Wallpaper" parent="ThemeOverlay.WebHTV.Dialog">
+        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.WebHTV.DialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.WebHTV.DialogBody</item>
         <item name="colorSurface">@color/webhtv_wall_dialog_surface</item>
         <item name="colorSurfaceContainer">@color/webhtv_wall_dialog_surface</item>
         <item name="colorSurfaceContainerHigh">@color/webhtv_wall_dialog_surface</item>

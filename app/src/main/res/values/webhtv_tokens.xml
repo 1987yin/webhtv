@@ -214,4 +214,10 @@
     <color name="webhtv_wall_dialog_outline">#4DFFFFFF</color>
     <color name="webhtv_wall_dialog_outline_variant">#26FFFFFF</color>
     <color name="webhtv_wall_scrim">#4D000000</color>
+    <!-- 破坏性操作用低饱和红：暗底上够分辨，又不至于整排跳出来抢视线。 -->
+    <color name="webhtv_wall_dialog_danger">#D9A29B</color>
+    <!-- 输入框：10% 白底、15% 白描边，聚焦时描边提到 55% 白。 -->
+    <color name="webhtv_wall_dialog_field_fill">#1AFFFFFF</color>
+    <color name="webhtv_wall_dialog_field_stroke">#26FFFFFF</color>
+    <color name="webhtv_wall_dialog_field_stroke_focus">#8CFFFFFF</color>
 </resources>
