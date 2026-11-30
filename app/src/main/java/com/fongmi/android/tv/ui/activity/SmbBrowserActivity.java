@@ -201,7 +201,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         favoritesButton.setOnClickListener(v -> showFavorites());
         hiddenButton = themedButton("显示隐藏");
         hiddenButton.setOnClickListener(v -> requestShowHiddenItems());
-        back.setId(View.generateViewId());
+        closeButton.setId(View.generateViewId());
         favoritesButton.setId(View.generateViewId());
         hiddenButton.setId(View.generateViewId());
         addToolbarButton(toolbar, closeButton);
