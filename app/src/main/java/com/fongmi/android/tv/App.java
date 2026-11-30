@@ -93,6 +93,13 @@ public class App extends Application implements Application.ActivityLifecycleCal
         return instance;
     }
 
+    /** 提交短哈希：日志里的版本指纹，避免"这是哪个包"的来回确认。 */
+    public static String rev() {
+        String revision = BuildConfig.GIT_REVISION;
+        if (revision == null || revision.length() < 8) return revision == null ? "unavailable" : revision;
+        return revision.substring(0, 8);
+    }
+
     public static Gson gson() {
         return get().gson;
     }
@@ -269,7 +276,12 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // 崩溃页与恢复页（lightweightProcess）不装存活守卫，它们本就是主进程死后的现场。
         // 主进程先把日志开关恢复：端口选择与绑定失败都发生在 Server.start() 里面，
         // 而 restoreEnabled() 原本排在它后面，导致启动期这批日志被整段丢弃——排查时看不到。
-        if (Server.isPublicProcess()) DebugLogStore.restoreEnabled();
+        if (Server.isPublicProcess()) {
+            DebugLogStore.restoreEnabled();
+            // 版本指纹写在服务启动之前：任何一份日志开头都自带 tag 与提交短哈希，
+            // 排查时不必再靠"版本号对不对"来回确认装的是哪个包。
+            SpiderDebug.log("build", "version=%s(%s) tag=%s rev=%s state=%s mode=%s", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TAG, rev(), BuildConfig.GIT_STATE, BuildConfig.FLAVOR_mode);
+        }
         Server.get().start();
         if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;

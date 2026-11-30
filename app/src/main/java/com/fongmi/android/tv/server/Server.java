@@ -182,14 +182,14 @@ public class Server {
         // 已经在绑定过程中又被调进来：同线程重入时 synchronized 不拦，会再跑一遍循环，
         // 第二个循环绑不上自己刚占的 9978（EADDRINUSE），于是又绑 9979——一个进程两个端口。
         if (starting) {
-            SpiderDebug.log("server", "start reentered, ignored pid=%d caller=%s", android.os.Process.myPid(), caller());
+            SpiderDebug.log("server", "start reentered, ignored pid=%d rev=%s caller=%s", android.os.Process.myPid(), App.rev(), caller());
             return;
         }
         // 先把"正在启动"立起来：重入可能就发生在下面这条日志里（日志初始化会回调进本类）。
         starting = true;
         try {
             // 真正要起服务时才留痕（含 pid），否则事后无法判断"第二个端口"是哪个进程开的。
-            SpiderDebug.log("server", "start begin role=%s pid=%d", isPublicProcess() ? "public" : "helper", android.os.Process.myPid());
+            SpiderDebug.log("server", "start begin role=%s pid=%d rev=%s", isPublicProcess() ? "public" : "helper", android.os.Process.myPid(), App.rev());
             if (!isPublicProcess()) {
                 startHelper();
                 return;
@@ -207,7 +207,7 @@ public class Server {
                     } catch (Throwable ignored) {
                     }
                 }
-                SpiderDebug.log("server", "port bind failed port=%d pid=%d error=%s", i, android.os.Process.myPid(), e.toString());
+                SpiderDebug.log("server", "port bind failed port=%d pid=%d rev=%s error=%s", i, android.os.Process.myPid(), App.rev(), e.toString());
                 continue;
             }
             // 绑上之后才公布给本进程：用局部变量接住，避免重入时把字段覆盖成另一个实例。
@@ -236,10 +236,10 @@ public class Server {
                 SpiderDebug.log("server", "port publish failed port=%d error=%s", i, e.toString());
             }
             startAnchor();
-            SpiderDebug.log("server", "started port=%d pid=%d", i, android.os.Process.myPid());
+            SpiderDebug.log("server", "started port=%d pid=%d rev=%s", i, android.os.Process.myPid(), App.rev());
             break;
         }
-        if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998");
+        if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998 rev=%s", App.rev());
         } finally {
             starting = false;
         }
