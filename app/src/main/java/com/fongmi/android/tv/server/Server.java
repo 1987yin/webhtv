@@ -177,6 +177,8 @@ public class Server {
             if (isPublicProcess() && lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
             return;
         }
+        // 真正要起服务时才留痕（含 pid），否则事后无法判断"第二个端口"是哪个进程开的。
+        SpiderDebug.log("server", "start begin role=%s pid=%d", isPublicProcess() ? "public" : "helper", android.os.Process.myPid());
         if (!isPublicProcess()) {
             startHelper();
             return;
@@ -185,20 +187,38 @@ public class Server {
             try {
                 nano = new Nano(i);
                 nano.start(500);
-                Proxy.set(i);
+            } catch (Throwable e) {
+                // 只有"没绑上"才换下一个端口：多半是被别的程序占了。
+                nano = null;
+                SpiderDebug.log("server", "port bind failed port=%d pid=%d error=%s", i, android.os.Process.myPid(), e.toString());
+                continue;
+            }
+            // 绑上就算定下来了。后面的登记、写盘、锚点任一步抛异常都不能再试下一个端口——
+            // 旧写法在这里只把 nano 置空、不关已经绑上的 socket，循环会接着绑 9979，
+            // 于是同一个进程同时监听 9978 和 9979：Proxy 记的是 9979（页面显示 9979），
+            // 而 9978 的 socket 还在应答 /device，发起端按 9978+1000 握手自然读不到指纹；
+            // 退出时两个 socket 又同属一个进程一起释放，看起来就像"两个端口绑在一起"。
+            Proxy.set(i);
+            try {
                 if (routeRegistration != null) routeRegistration.close();
                 routeRegistration = PlaybackRouteRegistry.registerAppService(i, PlaybackRouteRegistry.AppOwner.MAIN_SERVER);
-                startLan(nano, i + LanTlsPolicy.PORT_OFFSET);
-                // 端口在同步启动成功后才公布给辅助进程；写盘是同步的，子进程随后启动一定读得到。
-                ServerPortStore.write(App.get(), i);
-                startAnchor();
-                SpiderDebug.log("server", "started port=%d", i);
-                break;
             } catch (Throwable e) {
-                nano = null;
-                // 静默吞异常曾让端口一直是 -1 且无从排查；至少把失败原因写进调试日志。
-                SpiderDebug.log("server", "start failed port=%d error=%s", i, e.toString());
+                SpiderDebug.log("server", "route register failed port=%d error=%s", i, e.toString());
             }
+            try {
+                startLan(nano, i + LanTlsPolicy.PORT_OFFSET);
+            } catch (Throwable e) {
+                SpiderDebug.log("server", "lan start failed port=%d error=%s", i, e.toString());
+            }
+            try {
+                // 端口绑成功就公布给辅助进程；写盘是同步的，子进程随后启动一定读得到。
+                ServerPortStore.write(App.get(), i);
+            } catch (Throwable e) {
+                SpiderDebug.log("server", "port publish failed port=%d error=%s", i, e.toString());
+            }
+            startAnchor();
+            SpiderDebug.log("server", "started port=%d pid=%d", i, android.os.Process.myPid());
+            break;
         }
         if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998");
     }
@@ -249,11 +269,11 @@ public class Server {
     private void startHelper() {
         int port = ServerPortStore.read(App.get());
         if (port <= 0) {
-            SpiderDebug.log("server", "helper has no main port yet");
+            SpiderDebug.log("server", "helper has no main port yet pid=%d", android.os.Process.myPid());
             return;
         }
         Proxy.set(port);
-        SpiderDebug.log("server", "helper reuses main port=%d", port);
+        SpiderDebug.log("server", "helper reuses main port=%d pid=%d", port, android.os.Process.myPid());
     }
 
     /** 主进程退出时通知子进程的所有组件停下，返回键退出用它做“绝对结束”的前半段。 */

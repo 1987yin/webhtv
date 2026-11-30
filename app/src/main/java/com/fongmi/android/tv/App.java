@@ -267,6 +267,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // 转成 http://127.0.0.1:<port>/...，端口无效时 PQ 源 jar/ext 会拿到坏地址加载失败。
         // 只有默认进程真正起服务并把端口同步写出来，其余进程同步读这个端口复用；
         // 崩溃页与恢复页（lightweightProcess）不装存活守卫，它们本就是主进程死后的现场。
+        // 主进程先把日志开关恢复：端口选择与绑定失败都发生在 Server.start() 里面，
+        // 而 restoreEnabled() 原本排在它后面，导致启动期这批日志被整段丢弃——排查时看不到。
+        if (Server.isPublicProcess()) DebugLogStore.restoreEnabled();
         Server.get().start();
         if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;

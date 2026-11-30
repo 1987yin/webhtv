@@ -83,7 +83,7 @@ public final class HelperProcessGuard {
     private static void exit(String reason) {
         if (exited) return;
         exited = true;
-        SpiderDebug.log("server", "helper exiting：%s", reason);
+        SpiderDebug.log("server", "helper exiting：%s pid=%d", reason, android.os.Process.myPid());
         try {
             Server.get().shutdown();
         } catch (Throwable ignored) {
