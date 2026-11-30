@@ -279,72 +279,29 @@
     </style>
 
     <!--
-        SMB 浏览页用的对话框主题：面板固定深色、前景固定亮色，不跟随系统日夜切换。
+        SMB 页弹窗：面板色、文字色与形状都不自己做，全部沿用 Activity 主题里
+        materialAlertDialogTheme 绑定的 ThemeOverlay.WebHTV.Dialog——
+        也就是其它页面弹窗那一套，配色跟着系统暗/亮走，圆角 22dp
+        （alertDialogStyle = MaterialAlertDialog.WebHTV.Rounded）。
 
-        根因是 Theme.WebHTV.Dialog 及其 overlay 的面板色取 ?attr/colorSurfaceContainerHigh，
-        values 下是 #E7E8EF、values-night 下是 #2A2F34；同一份 Java 里写死的前景色只能对上其中一套。
-        这里把两套色都收敛到固定值：面板 #1E232B，主文纯白，次级 85% 白。
-        alertDialogStyle 仍继承 Widget.WebHTV.Dialog（圆角与 backgroundTint 走 colorSurfaceContainerHigh，
-        而该属性在本主题里已改成固定深色），所以形状不变、只变配色。
+        这里只声明字号，由 SmbBrowserActivity 用 ContextThemeWrapper 包一层叠加：
+        标题 20sp 加粗、正文 15sp，比 Material 默认的对话框字号小一档。
+        刻意不带 parent，避免把父 overlay 里的 color* 角色钉成固定 token，
+        挡掉用户自定义主题在运行时的改写。
     -->
-    <style name="Theme.WebHTV.Dialog.Wallpaper" parent="Theme.WebHTV.Dialog">
-        <!-- 蒙层深度与其它页面手动设置的 0.55 对齐，避免同一个应用两种压暗程度。 -->
-        <item name="android:backgroundDimAmount">0.55</item>
-        <!--
-            窗口背景必须透明。此前这里填的是不透明面板色，窗口本身是矩形，
-            圆角面板盖在方角底色上，四角就会露出方块——看起来像"没有圆角"。
-        -->
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:colorBackground">@color/webhtv_wall_dialog_surface</item>
-        <item name="android:textColorPrimary">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="android:textColorSecondary">@color/webhtv_wall_dialog_on_surface_variant</item>
-        <item name="android:textColorHint">@color/webhtv_wall_dialog_on_surface_variant</item>
-        <item name="colorSurface">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainer">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainerHigh">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainerHighest">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceVariant">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorOnSurface">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorOnSurfaceVariant">@color/webhtv_wall_dialog_on_surface_variant</item>
-        <item name="colorPrimary">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorOnPrimary">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorPrimaryContainer">@color/webhtv_wall_dialog_control</item>
-        <item name="colorOnPrimaryContainer">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorSecondaryContainer">@color/webhtv_wall_dialog_control</item>
-        <item name="colorOnSecondaryContainer">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorControlNormal">@color/webhtv_wall_dialog_on_surface_variant</item>
-        <item name="colorOutline">@color/webhtv_wall_dialog_outline</item>
-        <item name="colorOutlineVariant">@color/webhtv_wall_dialog_outline_variant</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.WebHTV.Dialog.Wallpaper</item>
+    <style name="ThemeOverlay.WebHTV.Dialog.Smb">
+        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.WebHTV.DialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.WebHTV.DialogBody</item>
     </style>
 
-    <!-- 标题与正文按语音遥控器面板的字号来：Material 默认标题 24sp 在这套界面里偏大。 -->
     <style name="TextAppearance.WebHTV.DialogTitle" parent="TextAppearance.Material3.TitleLarge">
         <item name="android:textSize">20sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/webhtv_wall_dialog_on_surface</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
 
     <style name="TextAppearance.WebHTV.DialogBody" parent="TextAppearance.Material3.BodyMedium">
         <item name="android:textSize">15sp</item>
-        <item name="android:textColor">@color/webhtv_wall_dialog_on_surface</item>
-    </style>
-
-    <style name="ThemeOverlay.WebHTV.Dialog.Wallpaper" parent="ThemeOverlay.WebHTV.Dialog">
-        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.WebHTV.DialogTitle</item>
-        <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.WebHTV.DialogBody</item>
-        <item name="colorSurface">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainer">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainerHigh">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorSurfaceContainerHighest">@color/webhtv_wall_dialog_surface</item>
-        <item name="colorOnSurface">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorOnSurfaceVariant">@color/webhtv_wall_dialog_on_surface_variant</item>
-        <item name="colorPrimary">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorPrimaryContainer">@color/webhtv_wall_dialog_control</item>
-        <item name="colorOnPrimaryContainer">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorSecondaryContainer">@color/webhtv_wall_dialog_control</item>
-        <item name="colorOnSecondaryContainer">@color/webhtv_wall_dialog_on_surface</item>
-        <item name="colorOutline">@color/webhtv_wall_dialog_outline</item>
-        <item name="colorOutlineVariant">@color/webhtv_wall_dialog_outline_variant</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
 </resources>

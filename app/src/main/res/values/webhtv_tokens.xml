@@ -200,24 +200,17 @@
     -->
     <integer name="webhtv_focus_scale_duration">150</integer>
     <!--
-        SMB 浏览页与它的弹窗把背景固定在壁纸式深色面板上，前景因此也必须固定为亮色。
+        SMB 浏览页把背景铺在全局壁纸上，前景因此固定为亮色；弹窗不在这套值里，
+        它们跟着系统暗/亮切换。
 
         这套值只在 values/ 声明、不设 values-night 覆盖：一旦允许日夜各取一套，
         「面板跟随主题变浅 + 文字仍固定白」或反过来的组合就会出现低对比度。
         名字不用 webhtv_color_ 前缀，避免进入 ThemeTokens 的角色契约（那 49 项由
         ThemeContractTest 冻结，ThemeBinder 也会按用户主题改写这些角色值）。
     -->
-    <color name="webhtv_wall_dialog_surface">#F21E232B</color>
     <color name="webhtv_wall_dialog_on_surface">#FFFFFF</color>
     <color name="webhtv_wall_dialog_on_surface_variant">#D9FFFFFF</color>
     <color name="webhtv_wall_dialog_control">#33FFFFFF</color>
-    <color name="webhtv_wall_dialog_outline">#4DFFFFFF</color>
     <color name="webhtv_wall_dialog_outline_variant">#26FFFFFF</color>
     <color name="webhtv_wall_scrim">#4D000000</color>
-    <!-- 破坏性操作用低饱和红：暗底上够分辨，又不至于整排跳出来抢视线。 -->
-    <color name="webhtv_wall_dialog_danger">#D9A29B</color>
-    <!-- 输入框：10% 白底、15% 白描边，聚焦时描边提到 55% 白。 -->
-    <color name="webhtv_wall_dialog_field_fill">#1AFFFFFF</color>
-    <color name="webhtv_wall_dialog_field_stroke">#26FFFFFF</color>
-    <color name="webhtv_wall_dialog_field_stroke_focus">#8CFFFFFF</color>
 </resources>

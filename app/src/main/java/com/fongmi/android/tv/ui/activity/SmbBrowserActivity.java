@@ -32,6 +32,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.util.TypedValue;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -132,6 +133,15 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private boolean showingFavorites;
     private boolean installingApk;
     private File pendingApkFile;
+    /** 进入收藏夹/显示隐藏前的浏览上下文，用来切回原来的主机/共享/目录。 */
+    private Mode stageMode = Mode.HOSTS;
+    private String stageHost;
+    private String stageShare;
+    private String stagePath = "";
+    private boolean stageSnapshotValid;
+    /** 列表横向滑动的起点，用来判定左右滑动。 */
+    private float swipeStartX;
+    private float swipeStartY;
 
     public static void start(Activity activity) {
         activity.startActivity(new android.content.Intent(activity, SmbBrowserActivity.class));
@@ -203,11 +213,42 @@ public class SmbBrowserActivity extends AppCompatActivity {
         list.setAdapter(adapter);
         configureToolbarFocus(back, favoritesButton, hiddenButton);
         list.setOnKeyListener((view, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                // 列表上按左右键在三个入口之间整页切换，而不是让 View 去找同级的焦点邻居。
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleStage(1);
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleStage(-1);
+                    return true;
+                }
+            }
             if (event.getAction() == KeyEvent.ACTION_DOWN
                     && keyCode == KeyEvent.KEYCODE_DPAD_UP
                     && list.getSelectedItemPosition() <= 0) {
                 back.requestFocus();
                 return true;
+            }
+            return false;
+        });
+        // 手机没有方向键：横向滑动等价于左右键。竖向滚动与点击不受影响。
+        list.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    swipeStartX = event.getX();
+                    swipeStartY = event.getY();
+                    break;
+                case MotionEvent.ACTION_UP:
+                    float dx = event.getX() - swipeStartX;
+                    float dy = event.getY() - swipeStartY;
+                    if (Math.abs(dx) > dp(56) && Math.abs(dx) > Math.abs(dy) * 2) {
+                        cycleStage(dx < 0 ? 1 : -1);
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
             }
             return false;
         });
@@ -247,25 +288,9 @@ public class SmbBrowserActivity extends AppCompatActivity {
         list.setNextFocusUpId(back.getId());
     }
 
-    /** 输入框描边：常态 15% 白，聚焦换成 55% 白，深色面板上才有边界。 */
-    private Drawable fieldBackground() {
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(getColor(R.color.webhtv_wall_dialog_field_fill));
-        normal.setCornerRadius(dp(12));
-        normal.setStroke(dp(1), getColor(R.color.webhtv_wall_dialog_field_stroke));
-        GradientDrawable focused = new GradientDrawable();
-        focused.setColor(getColor(R.color.webhtv_wall_dialog_field_fill));
-        focused.setCornerRadius(dp(12));
-        focused.setStroke(dp(2), getColor(R.color.webhtv_wall_dialog_field_stroke_focus));
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_focused}, focused);
-        states.addState(new int[]{}, normal);
-        return states;
-    }
-
     /**
-     * 列表弹窗统一样式：行高 48dp、白字、破坏性操作柔红。
-     * Material 默认的行高与全黑字在深色面板上既挤又分不出危险项。
+     * 列表弹窗统一样式：行高 48dp、正文用主题前景色，破坏性操作用主题的 error 色。
+     * Material 默认的行高偏挤，危险项和普通项也分不出来。
      */
     private AlertDialog createItemList(String title, String[] items, DialogInterface.OnClickListener onClick) {
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, 0, items) {
@@ -278,16 +303,14 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 row.setMinHeight(dp(48));
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(20), dp(12), dp(20), dp(12));
-                row.setTextColor(getColor(isDangerousItem(label)
-                        ? R.color.webhtv_wall_dialog_danger
-                        : R.color.webhtv_wall_dialog_on_surface));
+                row.setTextColor(isDangerousItem(label) ? themeColor(com.google.android.material.R.attr.colorError) : themeColor(com.google.android.material.R.attr.colorOnSurface));
                 TypedValue ripple = new TypedValue();
                 getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
                 row.setBackgroundResource(ripple.resourceId);
                 return row;
             }
         };
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        MaterialAlertDialogBuilder builder = dialogBuilder()
                 .setAdapter(adapter, onClick);
         if (title != null && !title.isEmpty()) builder.setTitle(title);
         return builder.create();
@@ -340,6 +363,22 @@ public class SmbBrowserActivity extends AppCompatActivity {
         button.setInsetTop(0);
         button.setInsetBottom(0);
         return button;
+    }
+
+    /**
+     * 弹窗统一字号：面板色、形状（22dp 圆角）仍然来自 Activity 主题的 materialAlertDialogTheme，
+     * 与其它页面弹窗同一套、随系统暗/亮切换；只在外面再叠一层只声明 textAppearance 的 overlay。
+     */
+    private MaterialAlertDialogBuilder dialogBuilder() {
+        return new MaterialAlertDialogBuilder(
+                new androidx.appcompat.view.ContextThemeWrapper(this, R.style.ThemeOverlay_WebHTV_Dialog_Smb));
+    }
+
+    /** 从当前主题解析 ?attr 颜色：弹窗内控件要跟系统暗/亮同一套配色，不能再钉死固定色。 */
+    private int themeColor(int attr) {
+        TypedValue value = new TypedValue();
+        if (getTheme().resolveAttribute(attr, value, true)) return value.data;
+        return Color.WHITE;
     }
 
     private int dp(int value) {
@@ -468,7 +507,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             return;
         }
         EditText input = field("输入隐藏密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("显示隐藏")
                 .setView(input)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -488,7 +527,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private void showHiddenPasswordDialog() {
         EditText input = field("设置隐藏密码（不能为空）",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("设置隐藏密码")
                 .setMessage("设置后，点击“显示隐藏”需要先输入密码；可在同一菜单取消。")
                 .setView(input)
@@ -516,7 +555,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             return;
         }
         EditText input = field("输入当前隐藏密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("取消隐藏密码")
                 .setMessage("请输入当前隐藏密码，验证通过后才会取消。")
                 .setView(input)
@@ -949,7 +988,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private void showHostNoteDialog(String value) {
         EditText note = field("备注（可留空）", InputType.TYPE_CLASS_TEXT);
         note.setText(savedHosts.getOrDefault(value, ""));
-        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        dialogBuilder()
                 .setTitle("保存 SMB 主机")
                 .setView(note)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -1007,12 +1046,12 @@ public class SmbBrowserActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(6), dp(4), dp(6), dp(4));
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        AlertDialog dialog = dialogBuilder()
                 .setTitle("本机文件分享")
                 .setView(box)
                 .setNegativeButton(android.R.string.cancel, null)
                 .create();
-        int rowColor = getColor(R.color.webhtv_wall_dialog_on_surface);
+        int rowColor = themeColor(com.google.android.material.R.attr.colorOnSurface);
         for (int index = 0; index < actions.size(); index++) {
             TextView row = new TextView(this);
             row.setText(actions.get(index));
@@ -1106,7 +1145,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         user.setText(SmbShareController.user(this));
         form.addView(user);
         EditText pass = addSecretField(form, "密码（留空=匿名开放）", SmbShareController.password(this));
-        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        dialogBuilder()
                 .setTitle("分享账号密码")
                 .setView(form)
                 .setNeutralButton("清除（改回匿名）", (dialog, which) -> applyShareAccount("", ""))
@@ -1331,8 +1370,8 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
         CheckBox save = new CheckBox(this);
         save.setText(R.string.smb_save_login);
-        save.setTextColor(getColor(R.color.webhtv_wall_dialog_on_surface));
-        save.setButtonTintList(ColorStateList.valueOf(getColor(R.color.webhtv_wall_dialog_on_surface)));
+        save.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface));
+        save.setButtonTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorPrimary)));
         save.setChecked(stored != null);
         save.setPadding(0, dp(6), 0, 0);
         form.addView(save);
@@ -1355,7 +1394,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         clearParams.topMargin = dp(4);
         form.addView(clear, clearParams);
 
-        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        dialogBuilder()
                 .setTitle(getString(R.string.smb_auth_title) + " · " + host)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> setStatus(getString(R.string.smb_auth_failed)))
@@ -1425,7 +1464,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         user.setText(username);
         form.addView(user);
         EditText pass = addSecretField(form, "密码（分享方设置的密码）", password);
-        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        dialogBuilder()
                 .setTitle("访问分享 · " + host)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> setStatus(getString(R.string.smb_auth_failed)))
@@ -1466,7 +1505,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     private void showManualShareDialog() {
         EditText input = field(getString(R.string.smb_share_name), InputType.TYPE_CLASS_TEXT);
-        new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+        dialogBuilder()
                 .setTitle(R.string.smb_manual_share)
                 .setView(input)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -1482,12 +1521,12 @@ public class SmbBrowserActivity extends AppCompatActivity {
         edit.setSingleLine(true);
         edit.setHint(hint);
         edit.setInputType(inputType);
-        // 控件用 Activity 上下文构建，取不到对话框主题，输入色与提示色在这里直接钉成亮色。
-        edit.setTextColor(getColor(R.color.webhtv_wall_dialog_on_surface));
-        edit.setHintTextColor(getColor(R.color.webhtv_wall_dialog_on_surface_variant));
+        // 控件用 Activity 上下文构建，取不到对话框主题，颜色按主题 token 解析，与弹窗同一套配色。
+        edit.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface));
+        edit.setHintTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant));
         int pad = dp(12);
         edit.setPadding(pad, pad, pad, pad);
-        edit.setBackground(fieldBackground());
+        edit.setBackgroundResource(R.drawable.selector_dialog_input);
         return edit;
     }
 
@@ -1659,7 +1698,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !getPackageManager().canRequestPackageInstalls()) {
             pendingApkFile = apkFile;
-            new MaterialAlertDialogBuilder(this, R.style.Theme_WebHTV_Dialog_Wallpaper)
+            dialogBuilder()
                     .setTitle("允许安装应用")
                     .setMessage("需要允许 WebHTV 安装未知来源应用，授权后会继续打开安装程序。")
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> pendingApkFile = null)
@@ -2054,14 +2093,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     private void goBack() {
         if (showingFavorites || showingHiddenHosts || showingHiddenFolders) {
-            showingFavorites = false;
-            showingHiddenHosts = false;
-            showingHiddenFolders = false;
-            mode = Mode.HOSTS;
-            title.setText(getString(R.string.smb_browser_title));
-            setItems(hostLabels());
-            setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
-                    : getString(R.string.smb_server_count, hosts.size()));
+            restoreBrowserStage();
         } else if (mode == Mode.HIDDEN_FOLDERS) {
             showingHiddenFolders = false;
             mode = Mode.HOSTS;
@@ -2120,6 +2152,72 @@ public class SmbBrowserActivity extends AppCompatActivity {
         });
     }
 
+    /** 三个入口视图的层级：0 浏览（主机/共享/目录），1 收藏夹，2 显示隐藏。 */
+    private int viewStage() {
+        if (showingHiddenHosts || showingHiddenFolders) return 2;
+        if (showingFavorites) return 1;
+        return 0;
+    }
+
+    /**
+     * 左右方向键与左右滑动在这三个入口之间切换，端点不绕回。
+     * 离开浏览态之前先记一份上下文，切回来时能回到原来的共享/目录，而不是被踢回主机列表。
+     */
+    private void cycleStage(int step) {
+        int from = viewStage();
+        int to = Math.min(2, Math.max(0, from + step));
+        if (to == from) return;
+        if (from == 0) captureStageSnapshot();
+        if (to == 0) {
+            restoreBrowserStage();
+        } else if (to == 1) {
+            showFavorites();
+            restoreListFocus();
+        } else {
+            requestShowHiddenItems();
+            restoreListFocus();
+        }
+    }
+
+    private void captureStageSnapshot() {
+        stageMode = mode;
+        stageHost = host;
+        stageShare = share;
+        stagePath = path;
+        stageSnapshotValid = true;
+    }
+
+    /** 从收藏夹/显示隐藏切回浏览态：有快照就恢复原层级，没有就落到主机列表。 */
+    private void restoreBrowserStage() {
+        showingFavorites = false;
+        showingHiddenHosts = false;
+        showingHiddenFolders = false;
+        if (stageSnapshotValid) {
+            mode = stageMode;
+            host = stageHost;
+            share = stageShare;
+            path = stagePath == null ? "" : stagePath;
+            stageSnapshotValid = false;
+            if (mode == Mode.FILES) {
+                loadDirectory();
+                return;
+            }
+            if (mode == Mode.SHARES) {
+                title.setText(host == null ? getString(R.string.smb_browser_title) : host);
+                setItems(shares);
+                setStatus("选择共享目录");
+                restoreListFocus();
+                return;
+            }
+        }
+        mode = Mode.HOSTS;
+        title.setText(getString(R.string.smb_browser_title));
+        setItems(hostLabels());
+        setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
+                : getString(R.string.smb_server_count, hosts.size()));
+        restoreListFocus();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -2155,6 +2253,10 @@ public class SmbBrowserActivity extends AppCompatActivity {
         if (isTvDevice() && (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_DEL
                 || keyCode == KeyEvent.KEYCODE_BACK)) {
             if (event.getRepeatCount() == 0) handleBack();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (event.getRepeatCount() == 0) cycleStage(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
             return true;
         }
         if (isTvDevice() && (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_MODE)) {
