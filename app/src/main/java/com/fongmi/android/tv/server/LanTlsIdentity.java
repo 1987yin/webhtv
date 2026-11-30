@@ -22,6 +22,7 @@ import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.Principal;
 import java.security.PrivateKey;
+import java.security.Signature;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -44,7 +45,10 @@ import javax.security.auth.x500.X500Principal;
 final class LanTlsIdentity {
     static final String PROTOCOL = "TLSv1.2";
     private static final String PROVIDER = "AndroidKeyStore";
-    private static final String ALIAS = "webhtv_lan_tls_receiver";
+    // v2：旧 alias 生成的私钥同时允许 RSA-PSS，Android 8 的 Conscrypt 在 TLS 1.2 握手签名时
+    // 会报 "RSA routines:OPENSSL_internal:internal error"，证书发不到对端，发起端读不到指纹。
+    // 换 alias 让旧私钥作废，只用 PKCS1 padding 重建。
+    private static final String ALIAS = "webhtv_lan_tls_receiver_v2";
     private static final String LOCAL_KEY_FILE = "lan_tls_identity.key";
     private static final String LOCAL_CERTIFICATE_FILE = "lan_tls_identity.crt";
     private static final Pattern PIN = Pattern.compile("[0-9a-f]{64}");
@@ -78,7 +82,7 @@ final class LanTlsIdentity {
                     // API 24–28 Conscrypt submits an already hashed TLS signature to NONEwithRSA.
                     .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
                             KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
                     .setCertificateSubject(new X500Principal("CN=WebHTV LAN receiver"))
                     .build());
             generator.generateKeyPair();
@@ -88,6 +92,8 @@ final class LanTlsIdentity {
         }
         final PrivateKey key = (PrivateKey) store.getKey(ALIAS, null);
         final X509Certificate certificate = (X509Certificate) store.getCertificate(ALIAS);
+        SpiderDebug.log("lan", "keystore 身份就绪 sig=%s key=%s", certificate.getSigAlgName(), key.getAlgorithm());
+        selfCheck(key);
         return new LanTlsIdentity(socketsFor(key, certificate), fingerprint(certificate));
     }
 
@@ -126,6 +132,8 @@ final class LanTlsIdentity {
                 throw new IOException("local lan certificate not persisted");
             }
         }
+        SpiderDebug.log("lan", "本地自签身份就绪 sig=%s", certificate.getSigAlgName());
+        selfCheck(key);
         return new LanTlsIdentity(socketsFor(key, certificate), fingerprint(certificate));
     }
 
@@ -197,6 +205,22 @@ final class LanTlsIdentity {
         }
     }
 
+    /**
+     * 握手失败排查用：本机私钥到底能不能完成 TLS 需要的签名，由日志直接给结论，不靠推断。
+     * 只有失败才值得一条警告级日志，通过时记 info 即可。
+     */
+    private static void selfCheck(PrivateKey key) {
+        try {
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initSign(key);
+            signature.update("webhtv-lan".getBytes(StandardCharsets.US_ASCII));
+            signature.sign();
+            SpiderDebug.log("lan", "签名自检 PKCS1 通过");
+        } catch (Throwable e) {
+            SpiderDebug.log("lan", "签名自检 PKCS1 失败：%s", e.toString());
+        }
+    }
+
     static String probe(String host, int port) throws IOException {
         AtomicReference<String> observed = new AtomicReference<>();
         X509TrustManager probe = new ReceiverTrustManager() {
@@ -205,6 +229,7 @@ final class LanTlsIdentity {
                 throw new CertificateException("Unverified receiver certificate");
             }
         };
+        SpiderDebug.log("lan", "读取接收端指纹 host=%s port=%d", host, port);
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), LanTlsPolicy.HEADER_TIMEOUT_MS);
             try (SSLSocket tls = (SSLSocket) clientContext(probe).getSocketFactory().createSocket(socket, host, port, true)) {
@@ -214,6 +239,7 @@ final class LanTlsIdentity {
             }
         } catch (GeneralSecurityException | IOException e) {
             String pin = observed.get();
+            SpiderDebug.log("lan", "读取接收端指纹失败 host=%s port=%d pin=%s error=%s", host, port, pin == null ? "none" : pin, e.toString());
             if (pin != null) return pin;
         }
         throw new IOException("Could not read receiver fingerprint");
