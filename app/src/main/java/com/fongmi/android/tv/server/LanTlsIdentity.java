@@ -2,17 +2,30 @@ package com.fongmi.android.tv.server;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.util.Base64;
 
+import com.fongmi.android.tv.App;
+import com.github.catvod.crawler.SpiderDebug;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
@@ -32,6 +45,8 @@ final class LanTlsIdentity {
     static final String PROTOCOL = "TLSv1.2";
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String ALIAS = "webhtv_lan_tls_receiver";
+    private static final String LOCAL_KEY_FILE = "lan_tls_identity.key";
+    private static final String LOCAL_CERTIFICATE_FILE = "lan_tls_identity.crt";
     private static final Pattern PIN = Pattern.compile("[0-9a-f]{64}");
     final SSLServerSocketFactory sockets;
     final String fingerprint;
@@ -42,6 +57,18 @@ final class LanTlsIdentity {
     }
 
     static synchronized LanTlsIdentity load() throws GeneralSecurityException, IOException {
+        try {
+            return fromKeystore();
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            // 精简固件（如部分电视）上 AndroidKeyStore 生成不了证书，TLS 接收口就起不来，
+            // 发送端探测指纹失败 → 首次配对连输入配对码的机会都没有。
+            // 这里退回软件自签证书：指纹核对机制不变，只是指纹改由这张本地证书给出。
+            SpiderDebug.log("lan", "AndroidKeyStore 身份不可用，改用本地自签证书：%s", e.toString());
+            return fromLocal();
+        }
+    }
+
+    private static LanTlsIdentity fromKeystore() throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(PROVIDER);
         store.load(null);
         if (!store.containsAlias(ALIAS)) {
@@ -61,7 +88,48 @@ final class LanTlsIdentity {
         }
         final PrivateKey key = (PrivateKey) store.getKey(ALIAS, null);
         final X509Certificate certificate = (X509Certificate) store.getCertificate(ALIAS);
-        String fingerprint = fingerprint(certificate);
+        return new LanTlsIdentity(socketsFor(key, certificate), fingerprint(certificate));
+    }
+
+    /** 软件证书兜底：密钥与证书落在应用私有目录，重启后指纹保持不变，已配对设备不会失效。 */
+    private static LanTlsIdentity fromLocal() throws GeneralSecurityException, IOException {
+        App app = App.get();
+        if (app == null) throw new IOException("local lan certificate needs application context");
+        File dir = app.getNoBackupFilesDir();
+        File keyFile = new File(dir, LOCAL_KEY_FILE);
+        File certificateFile = new File(dir, LOCAL_CERTIFICATE_FILE);
+        PrivateKey key = null;
+        X509Certificate certificate = null;
+        if (keyFile.isFile() && certificateFile.isFile()) {
+            try {
+                byte[] keyBytes = Base64.decode(readText(keyFile), Base64.NO_WRAP);
+                byte[] certificateBytes = Base64.decode(readText(certificateFile), Base64.NO_WRAP);
+                key = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(keyBytes));
+                certificate = (X509Certificate) CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new ByteArrayInputStream(certificateBytes));
+                certificate.checkValidity();
+            } catch (Exception e) {
+                SpiderDebug.log("lan", "本地自签证书不可用，重新生成：%s", e.toString());
+                key = null;
+                certificate = null;
+            }
+        }
+        if (key == null || certificate == null) {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            KeyPair pair = generator.generateKeyPair();
+            certificate = LanSelfSignedCertificate.create(pair);
+            key = pair.getPrivate();
+            writeText(keyFile, Base64.encodeToString(pair.getPrivate().getEncoded(), Base64.NO_WRAP));
+            writeText(certificateFile, Base64.encodeToString(certificate.getEncoded(), Base64.NO_WRAP));
+            if (!keyFile.isFile() || !certificateFile.isFile()) {
+                throw new IOException("local lan certificate not persisted");
+            }
+        }
+        return new LanTlsIdentity(socketsFor(key, certificate), fingerprint(certificate));
+    }
+
+    private static SSLServerSocketFactory socketsFor(final PrivateKey key, final X509Certificate certificate) throws GeneralSecurityException {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(new KeyManager[]{new X509KeyManager() {
             @Override public String[] getClientAliases(String type, Principal[] issuers) { return null; }
@@ -77,7 +145,22 @@ final class LanTlsIdentity {
             }
             @Override public PrivateKey getPrivateKey(String alias) { return ALIAS.equals(alias) ? key : null; }
         }}, null, null);
-        return new LanTlsIdentity(context.getServerSocketFactory(), fingerprint);
+        return context.getServerSocketFactory();
+    }
+
+    private static String readText(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file)) {
+            StringBuilder text = new StringBuilder();
+            int value;
+            while ((value = in.read()) != -1) text.append((char) value);
+            return text.toString().trim();
+        }
+    }
+
+    private static void writeText(File file, String text) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(text.getBytes(StandardCharsets.US_ASCII));
+        }
     }
 
     static String normalizePin(String value) {

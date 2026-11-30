@@ -7228,6 +7228,12 @@ private void setupSeekPreview() {
     /** Keep the mobile download action next to the TMDB match button instead of giving it a row. */
     private void installTmdbDownloadAction(View tmdbRoot) {
         if (mTmdbDownloadAction != null || tmdbRoot == null) return;
+        // 电视端全屏控制栏已有投屏按钮，这个详情行按钮只在手机端打开，布局默认 gone
+        MaterialButton cast = tmdbRoot.findViewById(R.id.tmdbCastAction);
+        if (cast != null) {
+            cast.setVisibility(View.VISIBLE);
+            cast.setOnClickListener(guarded(this::onCast));
+        }
         MaterialButton download = tmdbRoot.findViewById(R.id.tmdbDownload);
         if (download == null) return;
         download.setVisibility(View.VISIBLE);
