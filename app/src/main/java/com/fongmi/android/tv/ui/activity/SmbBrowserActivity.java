@@ -1080,7 +1080,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             else if (index >= 0 && index < dirs.size()) showShareRootPicker(dirs.get(index));
         });
         dialog.setButton(DialogInterface.BUTTON_POSITIVE, "选择此目录", (d, which) -> applyShareRoot(dir));
-        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), null);
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (DialogInterface.OnClickListener) null);
         dialog.show();
     }
 
