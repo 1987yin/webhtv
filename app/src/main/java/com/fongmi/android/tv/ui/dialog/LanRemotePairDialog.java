@@ -21,7 +21,7 @@ import com.fongmi.android.tv.server.LanClient;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.SpiderDebug;
+import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.utils.Task;
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.textfield.TextInputEditText;
