@@ -114,6 +114,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private TextView title;
     private TextView status;
     /** 顶部三个入口按钮里参与高亮的两个（关闭不参与）。 */
+    private MaterialButton closeButton;
     private MaterialButton favoritesButton;
     private MaterialButton hiddenButton;
     private ListView list;
@@ -185,8 +186,17 @@ public class SmbBrowserActivity extends AppCompatActivity {
         title.setTextSize(21);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
 
-        MaterialButton back = themedButton("关闭");
-        back.setOnClickListener(v -> finish());
+        closeButton = themedButton("关闭");
+        closeButton.setOnClickListener(v -> finish());
+        // 电视端收藏夹/显示隐藏不占焦点，在「关闭」上按右键直接进收藏夹。
+        closeButton.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                    && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                cycleStage(1);
+                return true;
+            }
+            return false;
+        });
         favoritesButton = themedButton("收藏夹");
         favoritesButton.setOnClickListener(v -> showFavorites());
         hiddenButton = themedButton("显示隐藏");
@@ -194,7 +204,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         back.setId(View.generateViewId());
         favoritesButton.setId(View.generateViewId());
         hiddenButton.setId(View.generateViewId());
-        addToolbarButton(toolbar, back);
+        addToolbarButton(toolbar, closeButton);
         addToolbarButton(toolbar, favoritesButton);
         addToolbarButton(toolbar, hiddenButton);
         root.addView(toolbar);
@@ -214,7 +224,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
         list.setBackgroundColor(getColor(R.color.webhtv_wall_scrim));
         adapter = new SmbRowAdapter(this);
         list.setAdapter(adapter);
-        configureToolbarFocus(back, favoritesButton, hiddenButton);
+        configureToolbarFocus(closeButton, favoritesButton, hiddenButton);
         list.setOnKeyListener((view, keyCode, event) -> {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 // 列表上按左右键在三个入口之间整页切换，而不是让 View 去找同级的焦点邻居。
@@ -230,7 +240,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
             if (event.getAction() == KeyEvent.ACTION_DOWN
                     && keyCode == KeyEvent.KEYCODE_DPAD_UP
                     && list.getSelectedItemPosition() <= 0) {
-                back.requestFocus();
+                closeButton.requestFocus();
                 return true;
             }
             return false;
@@ -279,6 +289,17 @@ public class SmbBrowserActivity extends AppCompatActivity {
     }
 
     private void configureToolbarFocus(MaterialButton back, MaterialButton favorites, MaterialButton hidden) {
+        if (isTvDevice()) {
+            // 工具栏上只留「关闭」一个焦点位：收藏夹/显示隐藏改成不占焦点，
+            // 在关闭键上按右就是进收藏夹、按左就是回来，少一次焦点跳转。
+            favorites.setFocusable(false);
+            hidden.setFocusable(false);
+            back.setFocusable(true);
+            back.setFocusableInTouchMode(false);
+            back.setNextFocusDownId(list.getId());
+            list.setNextFocusUpId(back.getId());
+            return;
+        }
         MaterialButton[] buttons = new MaterialButton[]{back, favorites, hidden};
         for (int i = 0; i < buttons.length; i++) {
             MaterialButton button = buttons[i];
