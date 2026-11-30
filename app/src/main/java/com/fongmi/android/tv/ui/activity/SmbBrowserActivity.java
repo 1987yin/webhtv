@@ -2120,10 +2120,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
                         : getString(R.string.smb_server_count, hosts.size()));
             } else {
-                mode = Mode.SHARES;
-                title.setText(host);
-                setItems(shares);
-                setStatus("选择共享目录");
+                backToSharesOrHosts();
             }
         } else if (mode == Mode.SHARES) {
             mode = Mode.HOSTS;
@@ -2210,13 +2207,64 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 return;
             }
             if (mode == Mode.SHARES) {
-                title.setText(host == null ? getString(R.string.smb_browser_title) : host);
-                setItems(shares);
-                setStatus("选择共享目录");
-                restoreListFocus();
+                backToSharesOrHosts();
                 return;
             }
         }
+        mode = Mode.HOSTS;
+        title.setText(getString(R.string.smb_browser_title));
+        setItems(hostLabels());
+        setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
+                : getString(R.string.smb_server_count, hosts.size()));
+        restoreListFocus();
+    }
+
+    /**
+     * 退到共享选择层。shares 可能是空表：从收藏夹直接点进某个共享时跳过了枚举，
+     * 这时不能停在空的「选择共享目录」页，先补一次枚举，拿不到共享就退回主机列表。
+     */
+    private void backToSharesOrHosts() {
+        mode = Mode.SHARES;
+        title.setText(host == null ? getString(R.string.smb_browser_title) : host);
+        if (!shares.isEmpty()) {
+            setItems(shares);
+            setStatus("选择共享目录");
+            restoreListFocus();
+            return;
+        }
+        setItems(shares);
+        setStatus("正在读取共享目录…");
+        String value = host;
+        worker.execute(() -> {
+            List<String> found;
+            try {
+                found = SmbClient.listShares(value, username, password, domain);
+            } catch (Exception e) {
+                found = null;
+            }
+            final List<String> result = found;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                // 枚举期间用户可能已经切到别的层级或别的视图，结果就不再回填。
+                if (mode != Mode.SHARES || viewStage() != 0) return;
+                shares.clear();
+                if (result != null) {
+                    for (String name : result) {
+                        if (!isHiddenShare(name)) shares.add(name);
+                    }
+                }
+                if (shares.isEmpty()) {
+                    fallBackToHosts();
+                } else {
+                    setItems(shares);
+                    setStatus("选择共享目录");
+                    restoreListFocus();
+                }
+            });
+        });
+    }
+
+    private void fallBackToHosts() {
         mode = Mode.HOSTS;
         title.setText(getString(R.string.smb_browser_title));
         setItems(hostLabels());
@@ -2263,8 +2311,13 @@ public class SmbBrowserActivity extends AppCompatActivity {
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            if (event.getRepeatCount() == 0) cycleStage(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
-            return true;
+            // 只有焦点落在列表里才拿左右键切入口视图；焦点在顶部按钮上时，
+            // 左右键必须还给系统做焦点移动，否则「收藏夹」「显示隐藏」两个按钮选不中。
+            View focused = getCurrentFocus();
+            if (focused == list || focused == null) {
+                if (event.getRepeatCount() == 0) cycleStage(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                return true;
+            }
         }
         if (isTvDevice() && (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_MODE)) {
             int position = list == null ? ListView.INVALID_POSITION : list.getSelectedItemPosition();
