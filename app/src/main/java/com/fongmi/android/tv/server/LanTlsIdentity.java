@@ -4,6 +4,8 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
+import android.os.Build;
+
 import com.fongmi.android.tv.App;
 import com.github.catvod.crawler.SpiderDebug;
 
@@ -61,6 +63,17 @@ final class LanTlsIdentity {
     }
 
     static synchronized LanTlsIdentity load() throws GeneralSecurityException, IOException {
+        // Android 9 及以下的 Conscrypt 在 TLS 1.2 握手里把已算好的摘要交给 NONEwithRSA，
+        // AndroidKeyStore 的 RSA 私钥走这条路会报 "RSA routines:OPENSSL_internal"（0x04000044），
+        // 服务端握手当场失败、证书发不出去，发起端只看到 connection closed。
+        // 这些设备直接用文件私钥（软件 RSA），签名走 OpenSSL 原生路径，不经 keystore。
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            try {
+                return fromLocal();
+            } catch (GeneralSecurityException | IOException | RuntimeException e) {
+                SpiderDebug.log("lan", "本地自签身份不可用，退回 AndroidKeyStore：%s", e.toString());
+            }
+        }
         try {
             return fromKeystore();
         } catch (GeneralSecurityException | IOException | RuntimeException e) {
@@ -210,14 +223,19 @@ final class LanTlsIdentity {
      * 只有失败才值得一条警告级日志，通过时记 info 即可。
      */
     private static void selfCheck(PrivateKey key) {
+        checkSignature(key, "PKCS1(SHA256withRSA)", "SHA256withRSA");
+        checkSignature(key, "prehashed(NONEwithRSA)", "NONEwithRSA");
+    }
+
+    private static void checkSignature(PrivateKey key, String label, String algorithm) {
         try {
-            Signature signature = Signature.getInstance("SHA256withRSA");
+            Signature signature = Signature.getInstance(algorithm);
             signature.initSign(key);
             signature.update("webhtv-lan".getBytes(StandardCharsets.US_ASCII));
             signature.sign();
-            SpiderDebug.log("lan", "签名自检 PKCS1 通过");
+            SpiderDebug.log("lan", "签名自检 %s 通过", label);
         } catch (Throwable e) {
-            SpiderDebug.log("lan", "签名自检 PKCS1 失败：%s", e.toString());
+            SpiderDebug.log("lan", "签名自检 %s 失败：%s", label, e.toString());
         }
     }
 

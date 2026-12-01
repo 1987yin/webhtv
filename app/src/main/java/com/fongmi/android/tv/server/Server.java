@@ -235,7 +235,6 @@ public class Server {
             } catch (Throwable e) {
                 SpiderDebug.log("server", "port publish failed port=%d error=%s", i, e.toString());
             }
-            startAnchor();
             SpiderDebug.log("server", "started port=%d pid=%d rev=%s", i, android.os.Process.myPid(), App.rev());
             break;
         }
@@ -287,7 +286,17 @@ public class Server {
         return resolved;
     }
 
-    /** 主进程的存活锚点：辅助进程绑定它判死，主进程结束后所有子进程跟着结束。 */
+    /**
+     * 主进程的存活锚点：辅助进程绑定它判死，主进程结束后所有子进程跟着结束。
+     * <p>
+     * 只允许在有界面（Activity 前台）时调用。
+     * <p>
+     * 进程被系统从后台拉起时（无界面）调 startService 会被
+     * BackgroundServiceStartNotAllowedException 直接拒绝，日志里那两条
+     * "anchor start failed" 就是这么来的：主进程没界面，锚点也起不来。
+     * 子进程判死靠的是 bindService（绑定会按需创建服务实例，不受 start 限制），
+     * 所以后台阶段不需要、也不该去 start 它。
+     */
     public static void startAnchor() {
         try {
             App app = App.get();
