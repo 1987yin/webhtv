@@ -4,8 +4,6 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
-import android.os.Build;
-
 import com.fongmi.android.tv.App;
 import com.github.catvod.crawler.SpiderDebug;
 
@@ -63,16 +61,15 @@ final class LanTlsIdentity {
     }
 
     static synchronized LanTlsIdentity load() throws GeneralSecurityException, IOException {
-        // Android 9 及以下的 Conscrypt 在 TLS 1.2 握手里把已算好的摘要交给 NONEwithRSA，
-        // AndroidKeyStore 的 RSA 私钥走这条路会报 "RSA routines:OPENSSL_internal"（0x04000044），
-        // 服务端握手当场失败、证书发不出去，发起端只看到 connection closed。
-        // 这些设备直接用文件私钥（软件 RSA），签名走 OpenSSL 原生路径，不经 keystore。
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-            try {
-                return fromLocal();
-            } catch (GeneralSecurityException | IOException | RuntimeException e) {
-                SpiderDebug.log("lan", "本地自签身份不可用，退回 AndroidKeyStore：%s", e.toString());
-            }
+        // 一律优先用文件私钥（软件 RSA）。
+        // AndroidKeyStore 的私钥不可导出，而 TLS 握手阶段 Conscrypt 会对私钥直接做 RSA 运算
+        // （native_crypto.cc 报 "RSA routines:OPENSSL_internal:internal error"，0x04000044），
+        // 这条路走不通 → 服务端握手失败、证书发不出去，发起端只看到 connection closed。
+        // 注意：签名自检走的是 keystore 代理签名，能通过，与 TLS 实际那条路不同，不能作为判据。
+        try {
+            return fromLocal();
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            SpiderDebug.log("lan", "本地自签身份不可用，改用 AndroidKeyStore：%s", e.toString());
         }
         try {
             return fromKeystore();
