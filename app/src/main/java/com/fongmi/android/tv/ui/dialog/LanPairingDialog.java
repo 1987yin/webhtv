@@ -31,8 +31,10 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class LanPairingDialog {
 
@@ -97,9 +99,6 @@ public final class LanPairingDialog {
         TextView status = LanRemotePairDialog.text(content, false);
         TextView policy = LanRemotePairDialog.text(content, false);
         policy.setText(R.string.lan_pairing_policy);
-        // 电视常有线/无线并存，只有一个地址能被手机访问；把本机全部地址摆出来便于核对
-        TextView address = LanRemotePairDialog.text(content, true);
-        address.setText(context.getString(R.string.lan_pairing_address, Server.get().getAddresses()));
         MaterialSwitch enabled = new MaterialSwitch(context);
         enabled.setText(R.string.lan_pairing_toggle);
         content.addView(enabled);
@@ -218,7 +217,11 @@ public final class LanPairingDialog {
                             int count = 0;
                             if (id == null) {
                                 for (String target : controller.partners().keySet()) if (controller.revoke(target)) count++;
-                            } else if (controller.revoke(id)) count++;
+                                if (count > 0) LanPeerStore.clearNames();
+                            } else if (controller.revoke(id)) {
+                                count++;
+                                LanPeerStore.removeName(id);
+                            }
                             return new Result(null, false, count);
                         })).create();
                 LanRemotePairDialog.open(owner, confirmation, null);
@@ -237,18 +240,34 @@ public final class LanPairingDialog {
     }
 
     private static String[] deviceLabels(String[] ids) {
-        Map<String, String> knownNames = new HashMap<>();
+        Map<String, String> discovered = new HashMap<>();
         try {
-            for (Device device : Device.getAll()) if (!device.getName().isEmpty()) knownNames.put(device.getUuid(), device.getName());
+            for (Device device : Device.getAll()) if (!device.getName().isEmpty()) discovered.put(device.getUuid(), device.getName());
         } catch (RuntimeException ignored) {
             // The registry is authoritative; local discovery names are optional.
         }
-        String[] labels = ids.clone();
+        String[] labels = new String[ids.length];
+        Set<String> used = new HashSet<>();
         for (int i = 0; i < ids.length; i++) {
-            String name = knownNames.get(ids[i]);
-            if (name != null) labels[i] = name + " · " + ids[i];
+            // 名字优先：接收时存下的（发送端上报）→ 本地发现缓存 → 实在没有就只给短号，
+            // 不再把整串 64 位十六进制糊在列表里，用户根本对不上是哪台设备。
+            String name = LanPeerStore.name(ids[i]);
+            if (name.isEmpty()) name = discovered.getOrDefault(ids[i], "");
+            String label = name.isEmpty() ? fallbackLabel(ids[i]) : name;
+            // 同名设备（两台同型号）用短号区分，避免撤销时选错。
+            if (!used.add(label)) label = label + " · " + shortId(ids[i]);
+            labels[i] = label;
         }
         return labels;
+    }
+
+    private static String fallbackLabel(String id) {
+        return ResUtil.getString(R.string.lan_pairing_unnamed, shortId(id));
+    }
+
+    private static String shortId(String id) {
+        String value = id == null ? "" : id;
+        return value.length() <= 8 ? value : value.substring(0, 8);
     }
 
     /**

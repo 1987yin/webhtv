@@ -1757,6 +1757,7 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失败</string>
+    <string name="error_config_restored">%1$s（已保留原接口）</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">内容源加载失败</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->

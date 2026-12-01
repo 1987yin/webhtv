@@ -26,6 +26,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.CastConfigMatch;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -752,10 +753,13 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void dispatchCast(CastEvent event) {
         History history = event.history();
+        if (history == null) return;
         // 本地 SMB / 纯推送这类自带地址的投屏不需要任何站源：直接播，绝不切换接收端接口。
-        // 之前一律 VodConfig.load(发送端接口)，接口在电视上拉不到就报“配置取得失败”，
-        // 首页站源随之全空、无法选站和刷新。
-        if ((history != null && history.isSelfContainedCast()) || VodConfig.get().getConfig().equals(event.config())) {
+        // 同一份接口（按 url / 地址别名判等）同样直接播：旧逻辑按数据库 id 判等，两端 id 必然
+        // 不同，结果每次投屏都重载配置——重载先 clear 清空站点，失败就把首页变成空页面。
+        // 跨接口则跟着投屏端切换，切不动（发送端的接口本机取不到）由 VodConfig 回滚原接口后
+        // 回调 success，这里仍然继续播。
+        if (!CastConfigMatch.needsSwitch(history, event.config())) {
             VideoActivity.cast(this, history);
         } else {
             VodConfig.load(event.config(), getCallback(event));

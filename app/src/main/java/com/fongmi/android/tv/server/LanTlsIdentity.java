@@ -254,7 +254,11 @@ final class LanTlsIdentity {
             }
         } catch (GeneralSecurityException | IOException e) {
             String pin = observed.get();
-            SpiderDebug.log("lan", "读取接收端指纹失败 host=%s port=%d pin=%s error=%s", host, port, pin == null ? "none" : pin, e.toString());
+            // 自签证书按设计不会被信任：这里主动抛 CertificateException 只是为了在握手时抓到证书，
+            // 抓到 pin 就是成功。旧文案写"读取接收端指纹失败"，每次都误导排查。
+            if (pin != null) SpiderDebug.log("lan", "接收端指纹已读取（自签证书未建立信任）host=%s port=%d pin=%s",
+                    host, port, pin);
+            else SpiderDebug.log("lan", "读取接收端指纹失败 host=%s port=%d error=%s", host, port, e.toString());
             if (pin != null) return pin;
         }
         throw new IOException("Could not read receiver fingerprint");

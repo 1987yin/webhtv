@@ -4,7 +4,6 @@
     <string name="lan_pairing_disabled">接收已关闭</string>
     <string name="lan_pairing_enabled">接收已开启 · 已配对 %1$d 台</string>
     <string name="lan_pairing_not_ready">安全接收尚未就绪 · 已配对 %1$d 台</string>
-    <string name="lan_pairing_address">本机地址：%1$s（手机需要与其中一个在同一网络才能配对）</string>
     <string name="lan_pairing_policy">仅已配对设备可通过安全连接控制本机。修改设置、文件、同步和推送 APK 还需开启下方权限。关闭接收不影响设备发现。</string>
     <string name="lan_pairing_toggle">开启局域网控制接收</string>
     <string name="lan_pairing_local_write">允许配对设备改设置、传文件、同步和推 APK</string>
@@ -15,6 +14,7 @@
     <string name="lan_pairing_fingerprint">接收端证书指纹（SHA-256）：\n%1$s</string>
     <string name="lan_pairing_manage">管理已配对设备（%1$d）</string>
     <string name="lan_pairing_revoke_all">撤销全部已配对设备</string>
+    <string name="lan_pairing_unnamed">未命名设备 · %1$s</string>
     <string name="lan_pairing_revoke_one">撤销设备 %1$s 的控制授权？</string>
     <string name="lan_pairing_revoke_all_confirm">撤销所有设备的控制授权？再次控制时需要重新配对。</string>
     <string name="lan_pairing_revoke_confirm">撤销授权</string>

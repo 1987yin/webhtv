@@ -135,6 +135,9 @@ abstract class BaseConfig {
             e.printStackTrace();
             if (isCanceled(e)) return;
             if (taskId.get() != id) return;
+            // 失败原因过去只有 printStackTrace，调试日志里是空白，只能靠"少了哪些步骤"倒推。
+            // 这里直接把接口地址和异常打进日志，下一轮排查不用再猜。
+            SpiderDebug.log(getTag(), "config load failed url=%s error=%s", config.getUrl(), e.toString());
             // 没有配置地址不是"加载失败"：没有地址可请求，也没有失败原因，重试永远不会成功。
             // 改动前这里发 error("")，错误态便渲染成「内容源加载失败 + 重试」——重置应用、
             // 重装或恢复出厂后首次启动就是这个状态，用户被一个不存在的故障卡住。宿主应把
