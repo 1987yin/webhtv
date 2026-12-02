@@ -20,7 +20,7 @@ public final class CencSession {
 
     private static final String TAG = "cenc";
     private static final int MAX_SESSIONS = 4;
-    private static final int MAX_SEGMENT = 4 * 1024 * 1024;
+    private static final int MAX_SEGMENT = 1024 * 1024;
 
     private static final Map<String, CencSession> SESSIONS = new LinkedHashMap<>(8, 0.75f, true) {
 
@@ -125,13 +125,16 @@ public final class CencSession {
 
     /** 取一段明文字节；{@code start}/{@code end} 为文件绝对偏移（含端点）。 */
     public Segment read(long start, long end) throws IOException {
+        long began = System.currentTimeMillis();
         long total = index.totalSize();
         long from = Math.max(0, Math.min(start, total - 1));
         long to = Math.max(from, Math.min(end, total - 1));
         if (to - from + 1 > MAX_SEGMENT) to = from + MAX_SEGMENT - 1;
         byte[] data = CencIndex.fetch(source, from, to, headers, null);
+        long fetched = System.currentTimeMillis();
         if (data.length == 0) throw new IOException("empty body");
         to = from + data.length - 1;
+        CencCipher cipher = new CencCipher(key);
         int sample = index.lowerBound(from);
         if (sample > 0 && index.offset(sample - 1) + index.size(sample - 1) > from) sample--;
         long cursor = from;
@@ -151,13 +154,15 @@ public final class CencSession {
             byte[] iv = index.iv(sample);
             if (iv == null) throw new IOException("missing iv at sample " + sample);
             try {
-                CencCipher.decrypt(key, iv, index.ivSize(sample), overlapStart - sampleStart, data, offset, length);
+                cipher.decrypt(iv, index.ivSize(sample), overlapStart - sampleStart, data, offset, length);
             } catch (Throwable e) {
                 throw new IOException("decrypt failed at sample " + sample + " size=" + sampleSize, e);
             }
             cursor = overlapEnd + 1;
             sample++;
         }
+        long decrypted = System.currentTimeMillis();
+        SpiderDebug.log(TAG, "segment bytes=%d fetch=%dms decrypt=%dms total=%dms", data.length, fetched - began, decrypted - fetched, decrypted - began);
         return new Segment(data, from, to, total);
     }
 
