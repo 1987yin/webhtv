@@ -171,8 +171,14 @@ public final class CencIndex {
                 }
             }
         }
-        long length = response.contentLength();
-        return length > 0 ? length + (response.code() == 206 ? start : 0) : -1;
+        String contentLength = response.header("Content-Length");
+        if (contentLength != null) {
+            try {
+                return Long.parseLong(contentLength.trim()) + (response.code() == 206 ? start : 0);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
     }
 
     // ---------------------------------------------------------------- boxes

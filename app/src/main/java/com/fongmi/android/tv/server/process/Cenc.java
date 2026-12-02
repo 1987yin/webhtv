@@ -7,6 +7,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import java.io.ByteArrayInputStream;
 import java.util.Map;
 
+import fi.iki.elonen.NanoHTTPD;
 import fi.iki.elonen.NanoHTTPD.IHTTPSession;
 import fi.iki.elonen.NanoHTTPD.Response;
 import fi.iki.elonen.NanoHTTPD.Response.Status;
@@ -35,7 +36,7 @@ public class Cenc implements Process {
         CencSession sessionData = CencSession.get(id);
         if (sessionData == null) {
             SpiderDebug.log(TAG, "request miss id=%s", id);
-            return Response.newFixedLengthResponse(Status.NOT_FOUND, "text/plain", "session expired");
+            return NanoHTTPD.newFixedLengthResponse(Status.NOT_FOUND, "text/plain", "session expired");
         }
         long total = sessionData.index().totalSize();
         long[] range = parseRange(first(params.get("range"), params.get("Range")), total);
@@ -45,13 +46,13 @@ public class Cenc implements Process {
             long began = System.currentTimeMillis();
             CencSession.Segment segment = sessionData.read(start, end);
             SpiderDebug.log(TAG, "serve id=%s range=%d-%d bytes=%d total=%d cost=%dms", id, segment.start, segment.end, segment.length(), segment.total, System.currentTimeMillis() - began);
-            Response response = Response.newFixedLengthResponse(Status.PARTIAL_CONTENT, MIME, new ByteArrayInputStream(segment.data), segment.data.length);
+            Response response = NanoHTTPD.newFixedLengthResponse(Status.PARTIAL_CONTENT, MIME, new ByteArrayInputStream(segment.data), segment.data.length);
             response.addHeader("Content-Range", "bytes " + segment.start + "-" + segment.end + "/" + segment.total);
             response.addHeader("Accept-Ranges", "bytes");
             return response;
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "serve failed id=%s range=%d-%d error=%s", id, start, end, e.toString());
-            return Response.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain", "decrypt failed");
+            return NanoHTTPD.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain", "decrypt failed");
         }
     }
 
