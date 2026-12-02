@@ -6,6 +6,7 @@ import com.github.catvod.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
 
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -134,7 +135,12 @@ public final class CencSession {
         long fetched = System.currentTimeMillis();
         if (data.length == 0) throw new IOException("empty body");
         to = from + data.length - 1;
-        CencCipher cipher = new CencCipher(key);
+        CencCipher cipher;
+        try {
+            cipher = new CencCipher(key);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("aes init failed", e);
+        }
         int sample = index.lowerBound(from);
         if (sample > 0 && index.offset(sample - 1) + index.size(sample - 1) > from) sample--;
         long cursor = from;
