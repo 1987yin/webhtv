@@ -78,7 +78,6 @@ public class MediaSourceFactory implements MediaSource.Factory {
     private static StandaloneDatabaseProvider databaseProvider;
     private static Cache cache;
 
-    private static final DrmSessionManagerProvider DRM_PROVIDER = new ClearKeyDrmSessionManagerProvider();
     private final DefaultMediaSourceFactory defaultMediaSourceFactory;
     private OkHttpDataSource.Factory httpDataSourceFactory;
     private DataSource.Factory dataSourceFactory;
@@ -99,7 +98,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
             @Nullable ExoAssSession assSession) {
         this.dolbyVisionPlaybackState = dolbyVisionPlaybackState;
         this.assSession = assSession;
-        defaultMediaSourceFactory = withDrm(new DefaultMediaSourceFactory(getDataSourceFactory(), getExtractorsFactory()).setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled()));
+        defaultMediaSourceFactory = new DefaultMediaSourceFactory(getDataSourceFactory(), getExtractorsFactory()).setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled());
     }
 
     static DataSource.Factory createUpstreamDataSourceFactory(Map<String, String> headers) {
@@ -303,7 +302,6 @@ public class MediaSourceFactory implements MediaSource.Factory {
     @NonNull
     @Override
     public MediaSource.Factory setDrmSessionManagerProvider(@NonNull DrmSessionManagerProvider drmSessionManagerProvider) {
-        defaultMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider);
         return this;
     }
 
@@ -337,9 +335,9 @@ public class MediaSourceFactory implements MediaSource.Factory {
     private MediaSource createConcatenatingMediaSource(
             MediaItem mediaItem, String url, DefaultMediaSourceFactory itemFactory) {
         ConcatenatingMediaSource2.Builder builder = new ConcatenatingMediaSource2.Builder();
-        DefaultMediaSourceFactory sourceFactory = withDrm(new DefaultMediaSourceFactory(getDataSourceFactory(),
+        DefaultMediaSourceFactory sourceFactory = new DefaultMediaSourceFactory(getDataSourceFactory(),
                 Media3DiagnosticBridge.extractors(getExtractorsFactory(), mediaItem))
-                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled()));
+                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled());
         for (String split : url.split(CONCAT_SOURCE_SEPARATOR_REGEX)) {
             String[] info = split.split(CONCAT_DURATION_SEPARATOR_REGEX);
             if (info.length >= 2) {
@@ -407,14 +405,6 @@ public class MediaSourceFactory implements MediaSource.Factory {
                 trackedDataSource, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);
     }
 
-    /**
-     * 每个媒体源工厂都要带上 DRM 处理：默认 provider 会把内联 ClearKey 的 JWK 当 URL 去请求，
-     * 见 {@link ClearKeyDrmSessionManagerProvider}。
-     */
-    private static DefaultMediaSourceFactory withDrm(DefaultMediaSourceFactory factory) {
-        return factory.setDrmSessionManagerProvider(DRM_PROVIDER);
-    }
-
     private DefaultMediaSourceFactory createItemMediaSourceFactory(Map<String, String> headers) {
         return createItemMediaSourceFactory(headers, null, null);
     }
@@ -426,9 +416,9 @@ public class MediaSourceFactory implements MediaSource.Factory {
                 && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context
                 ? Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), mediaItem)
                 : getExtractorsFactory();
-        return withDrm(new DefaultMediaSourceFactory(getDataSourceFactory(headers), itemExtractors)
+        return new DefaultMediaSourceFactory(getDataSourceFactory(headers), itemExtractors)
                 .setLoadErrorHandlingPolicy(LIVE_LOAD_ERROR_POLICY)
-                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled()));
+                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled());
     }
 
     private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory) {
