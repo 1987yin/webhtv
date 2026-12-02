@@ -37,6 +37,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
@@ -63,6 +64,7 @@ import com.fongmi.android.tv.player.exo.ExoNetworkGuardController;
 import com.fongmi.android.tv.player.exo.ExoNetworkGuardEligibility;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagController;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagPolicy;
+import com.fongmi.android.tv.player.cenc.CencSession;
 import com.fongmi.android.tv.player.exo.ExoUtil;
 import com.fongmi.android.tv.player.exo.ForwardBufferTrend;
 import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
@@ -6580,6 +6582,10 @@ public void resetTrack(int type) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
+        if (needsLocalCenc()) {
+            awaitCencAndSetMediaItem(seq, timeout);
+            return;
+        }
         if (rejectMpvDrmMedia()) return;
         if (LocalProxyDebug.shouldAwaitReady(spec.getUrl())) {
             awaitLocalProxyAndSetMediaItem(seq, timeout);
@@ -6609,6 +6615,49 @@ public void resetTrack(int type) {
         waitingLutBeforePlay = false;
         restartWithProxy(spec, position, playWhenReady);
         App.post(runnable, Constant.TIMEOUT_PLAY);
+    }
+
+    /**
+     * 源把"直链 + 内联 ClearKey"交过来时，播放层没有任何 CENC 能力（media3 只对分片 MP4 解析加密），
+     * 这里先在本机把样本索引建好、换成 127.0.0.1 的解密地址，播放层拿到的就是明文 MP4。
+     * 解析失败就保持原样，让后面的错误处理照旧走（不改变原有失败路径）。
+     */
+    private boolean needsLocalCenc() {
+        if (spec == null || spec.getDrm() == null || spec.isCencLocal()) return false;
+        com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+        if (drm.getType().toLowerCase(java.util.Locale.ROOT).contains("clear")
+                && !drm.getKey().isEmpty()
+                && spec.getUrl() != null
+                && (spec.getUrl().startsWith("http://") || spec.getUrl().startsWith("https://"))) return true;
+        return false;
+    }
+
+    private void awaitCencAndSetMediaItem(int seq, long timeout) {
+        PlaySpec target = spec;
+        String url = target.getUrl();
+        java.util.Map<String, String> headers = target.getHeaders();
+        String key = target.getDrm().getKey();
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare start seq=%d spec=%s", seq, debugSpec());
+        Task.execute(() -> {
+            String local = CencSession.prepare(url, headers, key);
+            App.post(() -> {
+                if (seq != prepareSeq || spec != target || engine == null) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare skip seq=%d current=%d local=%s", seq, prepareSeq, local != null);
+                    return;
+                }
+                if (local == null) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare failed, keep original spec=%s", debugSpec());
+                    setMediaItemNow(timeout, true);
+                    return;
+                }
+                if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepared from=%s to=%s", url, local);
+                target.setUrl(local);
+                target.setHeaders(new java.util.HashMap<>());
+                target.setDrm(null);
+                target.setCencLocal(true);
+                setMediaItemNow(timeout, true);
+            });
+        });
     }
 
     private void awaitLocalProxyAndSetMediaItem(int seq, long timeout) {
