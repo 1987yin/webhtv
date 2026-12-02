@@ -42,7 +42,8 @@ public final class ClearKeyDrmSessionManagerProvider implements DrmSessionManage
         if (license.isEmpty()) return fallback.get(mediaItem);
         synchronized (this) {
             if (cachedManager != null && Objects.equals(cachedLicense, license)) return cachedManager;
-            if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "clearkey inline key license=%d bytes multiSession=%s", license.length(), configuration.multiSession);
+            boolean supported = FrameworkMediaDrm.isCryptoSchemeSupported(C.CLEARKEY_UUID);
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "clearkey inline key license=%d bytes multiSession=%s deviceSupported=%s", license.length(), configuration.multiSession, supported);
             DefaultDrmSessionManager manager = new DefaultDrmSessionManager.Builder()
                     .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
                     .setMultiSession(configuration.multiSession)
