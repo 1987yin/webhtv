@@ -301,41 +301,61 @@ public final class CencIndex {
         return parsed;
     }
 
+    /**
+     * 判断这条轨是不是加密轨并取壳信息。
+     * <p>
+     * 不拿 tenc 的 isProtected 当判据：现网文件里这个字段的字节偏移并不统一
+     * （FullBox 之后可能多出一个保留字节），按字段位置读会把加密轨判成明文轨。
+     * 可靠的判据是 sinf（保护信息盒）是否存在。
+     * <p>
+     * sample entry 的子盒起点按上报的 entry 类型取：视频 78、音频 28；
+     * 现网两类都有，个别封装类型字段也不规范，所以两个起点都试，认到 sinf 为止。
+     */
     private static boolean readProtection(byte[] data, List<Box> stbl, Track track) {
         Box stsd = find(stbl, "stsd");
         if (stsd == null) return false;
         // stsd: FullBox(4) + entry_count(4) 之后才是 sample entry
         for (Box entry : children(data, stsd.body() + 8, stsd.end)) {
-            // sample entry 的定长头之后才是子盒子：视频 78、音频 28，都含 8 字节盒子头
-            int childStart = entry.body() + ("soun".equals(entry.type) ? 28 : 78);
-            Box sinf = find(children(data, childStart, entry.end), "sinf");
+            int audioStart = entry.body() + 28;
+            int videoStart = entry.body() + 78;
+            Box sinf = find(children(data, videoStart, entry.end), "sinf");
+            if (sinf == null) sinf = find(children(data, audioStart, entry.end), "sinf");
             if (sinf == null) continue;
+            track.encrypted = true;
             List<Box> sinfChildren = children(data, sinf.body(), sinf.end);
             Box schm = find(sinfChildren, "schm");
             if (schm != null) {
                 String scheme = new String(data, schm.body() + 4, 4, StandardCharsets.ISO_8859_1);
                 track.cipherSuite = "cbcs".equals(scheme) || "cbc1".equals(scheme) ? 2 : 1;
             }
-            // tenc 通常在 sinf/schi 里，个别封装直接挂在 sinf 下
             List<Box> holder = sinfChildren;
             Box schi = find(sinfChildren, "schi");
             if (schi != null) holder = children(data, schi.body(), schi.end);
             Box tenc = find(holder, "tenc");
             if (tenc == null) tenc = find(sinfChildren, "tenc");
-            if (tenc == null) continue;
-            int p = tenc.body();
-            int version = data[p] & 0xff;
-            p += 4;
-            p += version > 0 ? 2 : 1;
-            int isProtected = data[p] & 0xff;
-            int ivSize = data[p + 1] & 0xff;
-            if (isProtected != 1) return false;
-            if (ivSize == 0) return false; // 常量 IV 的封装这里不处理，交给原路径
-            track.ivSize = ivSize;
-            track.kid = Arrays.copyOfRange(data, p + 2, p + 2 + 16);
+            if (tenc != null) readTenc(data, tenc, track);
             return true;
         }
         return false;
+    }
+
+    /**
+     * tenc 里的 isProtected/ivSize 位置按规范应在 FullBox 之后第一个字节起，
+     * 但现网文件并不一致，所以按候选位置找"看起来像 IV 长度的那一对"。
+     * IV 长度最终以 senc 实际布局为准，这里的值只是兜底。
+     */
+    private static void readTenc(byte[] data, Box tenc, Track track) {
+        int base = tenc.body();
+        int end = Math.min(tenc.end, base + 40);
+        for (int p = base + 4; p + 18 <= end; p++) {
+            int ivSize = data[p + 1] & 0xff;
+            if (ivSize != 8 && ivSize != 16) continue;
+            int protectedFlag = data[p] & 0xff;
+            if (protectedFlag > 1) continue;
+            track.ivSize = ivSize;
+            track.kid = Arrays.copyOfRange(data, p + 2, p + 18);
+            return;
+        }
     }
 
     private static boolean readSizes(byte[] data, Box stsz, Track track) {
@@ -393,6 +413,12 @@ public final class CencIndex {
         boolean hasSubsample = (flags & 0x2) != 0;
         int count = readInt32(data, p + 4);
         if (count <= 0 || count > track.count) count = track.count;
+        int body = senc.end - (p + 8);
+        // senc 的实际字节数直接决定每样本 IV 的长度，比信 tenc 里的字段可靠
+        if (!hasSubsample && count > 0) {
+            int size = body / count;
+            if (body % count == 0 && (size == 8 || size == 16)) track.ivSize = size;
+        }
         int q = p + 8;
         track.ivs = new byte[count][];
         track.subsample = new boolean[count];
@@ -419,12 +445,14 @@ public final class CencIndex {
         byte[][] ivs;
         boolean[] subsample;
         byte[] kid;
-        int ivSize = 8;
+        boolean encrypted;
+        int ivSize;
         int cipherSuite = 1;
 
         List<Sample> expand() {
             List<Sample> list = new ArrayList<>();
             if (sizes == null || chunkOffsets == null || entries == null) return list;
+            if (!encrypted || ivSize <= 0) return list;
             int entry = 0;
             int index = 0;
             for (int chunk = 0; chunk < chunkOffsets.length && index < count; chunk++) {
