@@ -6432,6 +6432,10 @@ public void resetTrack(int type) {
         clearPendingSwitchRestore();
         clearDanmaku("start");
         this.spec = spec;
+        if (SpiderDebug.isEnabled()) {
+            com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+            SpiderDebug.log("player", "start drm=%s scheme=%s forceKey=%s keyLen=%d", drm == null ? "none" : drm.getType(), drm == null ? "-" : drm.getUUID(), drm != null && drm.isForceKey(), drm == null || drm.getKey() == null ? 0 : drm.getKey().length());
+        }
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         mediaStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
@@ -9171,6 +9175,10 @@ public void resetTrack(int type) {
             String errorMessage = engine.getErrorMessage(e);
             PlaybackTrace.log("playback-error", playbackTrace.current(), "%s action=%s player=%d decode=%d", failure.logSummary(), action, playerType, engine.getDecode());
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "error code=%d http=%d errorType=%s message=%s action=%s retry=%d spec=%s causeTypes=%s", e.errorCode, statusCode, e.getClass().getSimpleName(), e.getMessage(), action, retry, debugSpec(), causeChain(e));
+            if (SpiderDebug.isEnabled() && spec != null && spec.getDrm() != null) {
+                com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+                SpiderDebug.log("player", "error drm type=%s scheme=%s forceKey=%s keyLen=%d code=%d message=%s", drm.getType(), drm.getUUID(), drm.isForceKey(), drm.getKey() == null ? 0 : drm.getKey().length(), e.errorCode, e.getMessage());
+            }
             LocalProxyDebug.dumpIfLocalFailure(spec == null ? null : spec.getUrl(), e);
             if (statusCode > 0 && callback.onSourceHttpError(statusCode, errorMessage)) return;
             if (retryLutFailure(e)) return;

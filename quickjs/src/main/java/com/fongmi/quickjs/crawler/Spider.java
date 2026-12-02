@@ -14,6 +14,7 @@ import com.fongmi.quickjs.utils.JSUtil;
 import com.fongmi.quickjs.utils.Module;
 import com.fongmi.quickjs.utils.ProxyResponse;
 import com.github.catvod.Proxy;
+import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Asset;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
@@ -227,13 +228,19 @@ public class Spider extends com.github.catvod.crawler.Spider {
      * 脚本继续走代理分支，行为与未改前一致。不伪造 netStreamBody 这类需要宿主直接写响应体的通道。
      */
     private void declareHostProxy() {
-        if (!HostCapability.isClearKeyDrmSupported()) return;
+        if (!HostCapability.isClearKeyDrmSupported()) {
+            SpiderDebug.log("spider", "host proxy not declared: clearkey-unsupported site=%s", siteKey);
+            return;
+        }
         try {
             String key = siteKey == null || siteKey.isEmpty() ? "webhtv" : siteKey;
             String url = Proxy.getUrl(true);
             if (url == null || url.isEmpty()) url = "http://127.0.0.1:" + Proxy.getPort();
             ctx.evaluate("globalThis.__localhost=" + jsString(url) + ";globalThis.__sourceKey=" + jsString(key) + ";");
-        } catch (Throwable ignored) {
+            SpiderDebug.log("spider", "host proxy declared url=%s site=%s", url, key);
+        } catch (Throwable error) {
+            // 声明失败也要留痕：脚本因此走代理分支时，日志里能对上原因。
+            SpiderDebug.log("spider", "host proxy declaration failed site=%s error=%s:%s", siteKey, error.getClass().getSimpleName(), error.getMessage());
         }
     }
 
