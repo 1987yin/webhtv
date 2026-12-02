@@ -9,6 +9,7 @@ import com.fongmi.quickjs.method.Global;
 import com.fongmi.quickjs.method.IdjHost;
 import com.fongmi.quickjs.method.Local;
 import com.fongmi.quickjs.utils.Async;
+import com.fongmi.quickjs.utils.HostCapability;
 import com.fongmi.quickjs.utils.JSUtil;
 import com.fongmi.quickjs.utils.Module;
 import com.fongmi.quickjs.utils.ProxyResponse;
@@ -220,10 +221,13 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     /**
      * 部分源脚本用 typeof __localhost / __sourceKey 判断宿主有没有本地代理，再决定给直链还是自己拼代理地址。
-     * 本机确实有本地代理服务，这里就按真实地址和本源标识如实声明；不伪造 netStreamBody 这类
-     * 需要宿主直接写 HTTP 响应体的通道，缺了它脚本仍会走自己的代理分支。
+     * 这里只在“本机确实能用 ClearKey 原生解密”时才声明这两个标记（能力由 app 层用播放层同一个 UUID 探测后写入 HostCapability），因为脚本一旦看到它们，
+     * 就会把带 KID 的加密直链直接交给播放器，不再经过自己的代理分块解密（QuickJS 里纯 JS 解 AES 只有每秒几百 KB，
+     * 2MB 一块要十几秒，低端机上必然先超时）。设备不支持 ClearKey 时不声明，
+     * 脚本继续走代理分支，行为与未改前一致。不伪造 netStreamBody 这类需要宿主直接写响应体的通道。
      */
     private void declareHostProxy() {
+        if (!HostCapability.isClearKeyDrmSupported()) return;
         try {
             String key = siteKey == null || siteKey.isEmpty() ? "webhtv" : siteKey;
             String url = Proxy.getUrl(true);

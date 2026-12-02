@@ -48,9 +48,12 @@ import com.fongmi.android.tv.utils.PreviousProcessExitLogger;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.WebViewDataDirectoryGuard;
 import com.fongmi.hook.Hook;
+import com.fongmi.quickjs.utils.HostCapability;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.Init;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
 import com.google.gson.Gson;
 
 import java.io.File;
@@ -283,6 +286,14 @@ public class App extends Application implements Application.ActivityLifecycleCal
             SpiderDebug.log("build", "version=%s(%s) tag=%s rev=%s state=%s mode=%s", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TAG, rev(), BuildConfig.GIT_STATE, BuildConfig.FLAVOR_mode);
         }
         Server.get().start();
+        // 源脚本靠 __localhost/__sourceKey 判断宿主能否走 ClearKey 直链，这份能力必须与播放层实际使用的
+        // UUID 同源探测，避免脚本声明了能力、播放器却解不开。探测结果为空（不支持）时脚本继续走代理分支。
+        try {
+            HostCapability.setClearKeyDrmSupported(FrameworkMediaDrm.isCryptoSchemeSupported(C.CLEARKEY_UUID));
+            if (Server.isPublicProcess()) SpiderDebug.log("player", "clearkey deviceSupported=%s", HostCapability.isClearKeyDrmSupported());
+        } catch (Throwable error) {
+            HostCapability.setClearKeyDrmSupported(false);
+        }
         if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;
