@@ -169,6 +169,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     /** 定制布局下本实例只是跳板：不建界面、不排任务、销毁时也不拆公共装载层。 */
     private boolean mBridgeOnly;
+    private boolean mSessionRegistered;
     private final Runnable mDelayedPermissionRequest = () -> {
         if (!isFinishing() && !isDestroyed()) PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
     };
@@ -252,6 +253,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
                 startupOk = true;
                 return;
             }
+            HomeSessions.enter();
+            mSessionRegistered = true;
             SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
             mResult = Result.empty();
             mHomeResult = Result.empty();
@@ -1227,6 +1230,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         switch (event.getType()) {
             case HOME:
                 setTitle();
+                getHistory();
                 dismissStateIfConfigured();
                 SpiderDebug.log("site-dialog", "home refresh start key=%s homePage=%s", getHome().getKey(), getHome().hasHomePage());
                 if (mWeb != null && mWeb.isVisible()) {
@@ -1808,11 +1812,16 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         cancelPendingStartupTasks();
         if (mWeb != null) mWeb.destroy();
         DLNARendererService.stop(this);
-        LiveConfig.get().clear();
-        VodConfig.get().clear("leanback-home-destroy");
-        OkHttp.get().clear();
-        Source.get().exit();
-        Server.get().stop();
+        // 共享资源只能由最后一个存活的首页释放：切布局时新首页刚装配好的 jar 装载/站点不能被旧实例清掉。
+        boolean lastHome = !mSessionRegistered || HomeSessions.leave();
+        SpiderDebug.log("startup", "home destroy native last=%s live=%s", lastHome, HomeSessions.count());
+        if (lastHome) {
+            LiveConfig.get().clear();
+            VodConfig.get().clear("leanback-home-destroy");
+            OkHttp.get().clear();
+            Source.get().exit();
+            Server.get().stop();
+        }
         super.onDestroy();
     }
 
