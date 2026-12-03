@@ -1486,9 +1486,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     /**
      * 执行 select_home_menu_key 中某一项对应的动作，下标 1..11（0 是「选项弹窗」自身，不会走到这里）。
+     * 这是本仓首页菜单自己的分发方法，不是任何接口的回调。
      */
-    @Override
-    public void onHomeMenuItem(int index) {
+    private void onHomeMenuItem(int index) {
         switch (index) {
             case 1 -> SiteDialog.create().action().show(this);
             case 2 -> HistoryDialog.create().vod().show(this);
