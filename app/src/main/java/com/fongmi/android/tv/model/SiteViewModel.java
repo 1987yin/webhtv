@@ -514,6 +514,11 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, AtomicLong startedAt) {
+        execute(type, liveData, callable, onSuccess, onError, startedAt, false);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
                          Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery) {
         execute(type, liveData, callable, onSuccess, onError, new AtomicLong(0), guardDelivery);
     }
