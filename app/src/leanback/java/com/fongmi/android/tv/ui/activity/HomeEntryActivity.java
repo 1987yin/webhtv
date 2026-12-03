@@ -1,41 +1,27 @@
 package com.fongmi.android.tv.ui.activity;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Bundle;
 
 import com.fongmi.android.tv.setting.Setting;
 
 /**
- * 首页入口：按设置把启动 Intent 原样转交给当前选择的首页布局。
+ * 首页入口选择：应用内「回首页」按当前设定的布局直接进对应 Activity。
  *
- * <p>它不是首页本身，只做转发，因此必须是最轻的 Activity：不继承 BaseActivity，
- * 否则转发前就会把另一套首页的布局、适配器和 ViewModel 全部初始化一遍，
- * 冷启动白付一份成本，还会闪一下不该出现的界面。</p>
- *
- * <p>转发必须在 super.onCreate 之后：Activity 生命周期要求先走父类，否则系统直接抛
- * SuperNotCalledException 崩掉。</p>
+ * <p>早期版本让启动器别名指向一个转发 Activity，用来避开冷启动时多初始化一套首页；
+ * 但在 Android 14 电视上出现点图标完全没反应，因此别名回到原来的 HomeActivity，
+ * 这里只保留一个静态工具方法，供应用内跳转使用。</p>
  */
-public class HomeEntryActivity extends Activity {
+public final class HomeEntryActivity {
 
-    private static Class<? extends Activity> target() {
-        return Setting.isHomeClassicLayout() ? HomeClassicActivity.class : HomeActivity.class;
+    private HomeEntryActivity() {
     }
 
     /**
-     * 应用内回首页统一走这里：直接指向当前设定的首页布局，不再经过转发层。
+     * 应用内回首页：直接指向当前设定的首页布局，不再经过转发层。
      */
     public static Intent intent(Context context) {
-        return new Intent(context, target());
-    }
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        // 原样带上启动 Intent（搜索、历史/收藏快捷方式、视频打开等入口都靠它区分），只换目标类。
-        startActivity(new Intent(getIntent()).setClass(this, target()));
-        finish();
-        overridePendingTransition(0, 0);
+        Class<?> target = Setting.isHomeClassicLayout() ? HomeClassicActivity.class : HomeActivity.class;
+        return new Intent(context, target);
     }
 }

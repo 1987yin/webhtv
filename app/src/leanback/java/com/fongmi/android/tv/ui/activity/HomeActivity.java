@@ -203,7 +203,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // 首页布局：本文件是原生（上游那套分类页），定制布局在 HomeClassicActivity。
-        // 启动器与外部 Intent 先进 HomeEntryActivity 按设置转发；落到这里只为兜底外部入口。
+        // 启动器别名直接指向本类；切到定制布局时在这里转交 HomeClassicActivity（外部 Intent 也走这条路）。
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {

@@ -232,9 +232,8 @@ public class SettingPersonalActivity extends BaseActivity {
     private void setHomeLayout(View view) {
         Setting.putHomeClassicLayout(!Setting.isHomeClassicLayout());
         Notify.show(R.string.home_layout_switch_hint);
-        Intent intent = new Intent(this, HomeEntryActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        startActivity(intent);
+        startActivity(HomeEntryActivity.intent(this)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
     }
 
     private void setHomeMenuKey(View view) {
