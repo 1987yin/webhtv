@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.SearchManager;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Process;
 import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
@@ -57,9 +58,7 @@ import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.DLNARendererService;
-import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.ui.activity.SmbBrowserActivity;
-import com.fongmi.android.tv.setting.AutoBackupPolicy;
 import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -74,7 +73,6 @@ import com.fongmi.android.tv.ui.custom.CustomTitleView;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.MultiRepoDialog;
-import com.fongmi.android.tv.ui.dialog.ExitConfirmDialog;
 import com.fongmi.android.tv.ui.dialog.HomeMenuDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
@@ -114,7 +112,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-public class HomeActivity extends BaseActivity implements ExitConfirmDialog.Listener, CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener, TypeAdapter.OnClickListener, HomeWebController.Listener, ConfigListener, HomeMenuDialog.Listener, FolderFragment.FilterHost, FolderFragment.ScrollHeaderHost, FolderFragment.CategoryEdgeHost {
+public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener, TypeAdapter.OnClickListener, HomeWebController.Listener, ConfigListener, HomeMenuDialog.Listener, FolderFragment.FilterHost, FolderFragment.ScrollHeaderHost, FolderFragment.CategoryEdgeHost {
 
     private static final String TV_NORMAL = "tv-normal";
     private static final String TV_TOOLBAR_HIDDEN = "tv-toolbar-hidden";
@@ -1733,16 +1731,27 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
     }
 
     private void exitHome() {
-        ExitConfirmDialog.create(PlaybackService.canContinueInBackground()).show(this);
+        confirmExitHome();
     }
 
-    private void continueInBackground() {
-        moveTaskToBack(true);
-    }
-
-    private void exitCompletely() {
-        cancelPendingStartupTasks();
-        AppExitCoordinator.exit(this);
+    /**
+     * 返回键直接退出，不弹确认框：先销毁界面给出即时反馈，然后彻底结束进程。
+     * 退出不再清理缓存、不再备份：两者都改为冷启动后空闲时段各跑一次（进程常被直接杀掉）。
+     * 想进后台请用 Home 键，返回键即真正退出。
+     */
+    private void confirmExitHome() {
+        // 返回键即真正退出，要求“结束它一切工作”：先停子进程组件，再停本进程服务，最后结束进程。
+        // 顺序不能反——先把自己杀掉，就没人去通知 :node / :origin / :origin_node 停了。
+        // 先立“用户退出”标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+        // 服务 onStartCommand 看到这个标记就 stopSelf，否则会“退出了又复活、还没界面”。
+        AppExitGuard.mark();
+        Server.stopChildren(this);
+        Server.get().shutdown();
+        finish();
+        App.post(() -> {
+            Process.killProcess(Process.myPid());
+            System.exit(0);
+        }, 300);
     }
 
     private void cancelPendingStartupTasks() {
@@ -1760,27 +1769,10 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
         DLNARendererService.stop(this);
         LiveConfig.get().clear();
         VodConfig.get().clear("leanback-home-destroy");
-        if (AutoBackupPolicy.shouldRun(
-                Setting.isAutoBackup(),
-                Setting.hasFileAccess(),
-                isFinishing(),
-                isChangingConfigurations())) {
-            AppDatabase.autoBackup();
-        }
         OkHttp.get().clear();
         Source.get().exit();
         Server.get().stop();
         super.onDestroy();
-    }
-
-    @Override
-    public void onBackgroundPlayback() {
-        continueInBackground();
-    }
-
-    @Override
-    public void onFullExit() {
-        exitCompletely();
     }
 
     @Override
