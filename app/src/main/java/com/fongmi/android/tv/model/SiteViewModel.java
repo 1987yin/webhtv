@@ -633,6 +633,7 @@ public class SiteViewModel extends ViewModel {
             searchProgress.postValue(SearchProgress.of(searchDone.get(), searchTotal));
             submitSites(epoch, pending, searchKeyword, searchQuick, executor);
         }
+    }
 
     private void publishResult(MutableLiveData<Result> liveData, Result result, AtomicInteger taskId,
                                int currentId, boolean guardDelivery) {
