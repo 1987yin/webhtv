@@ -202,23 +202,25 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // 首页布局：定制（本文件这套原生分类页）或经典（工具栏按钮行 + 自有列表）。
-        // 选择在设置里切换，两条入口都先进这里再分流，外部 Intent 一律指向 HomeActivity。
-        if (Setting.isHomeClassicLayout()) {
-            // 原样带上启动 Intent（搜索、历史/收藏返回首页等外部入口都在 Intent 里），只换目标类。
-            Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
-            finish();
-            overridePendingTransition(0, 0);
-            return;
-        }
+        // 首页布局：本文件是原生（上游那套分类页），定制布局在 HomeClassicActivity。
+        // 启动器与外部 Intent 先进 HomeEntryActivity 按设置转发；落到这里只为兜底外部入口。
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
             setTheme(R.style.Theme_App);
             App.resumeBackgroundServices();
+            // super.onCreate 必须第一个走：它负责 setContentView 与界面初始化。
+            // 早期版本把“切定制布局”放在它前面就 finish，系统判为未调用父类，
+            // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
+            if (Setting.isHomeClassicLayout()) {
+                // 外部入口（搜索、打开视频、历史快捷方式等）仍可能直接落到本类，这里按设置转交。
+                Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
+                startActivity(intent);
+                finish();
+                overridePendingTransition(0, 0);
+                return;
+            }
             // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
             AppExitGuard.clear();
             // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
