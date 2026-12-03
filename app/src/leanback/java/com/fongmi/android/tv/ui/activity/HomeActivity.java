@@ -166,6 +166,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private final Runnable mTypeSwitch = this::switchType;
     private final Runnable mWebConfirmLongPress = this::triggerWebFocusedLongPress;
     private final Runnable mDelayedInitConfig = this::initConfig;
+
+    /** 定制布局下本实例只是跳板：不建界面、不排任务、销毁时也不拆公共装载层。 */
+    private boolean mBridgeOnly;
     private final Runnable mDelayedPermissionRequest = () -> {
         if (!isFinishing() && !isDestroyed()) PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
     };
@@ -241,6 +244,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
+            mBridgeOnly = Setting.isHomeClassicLayout();
+            if (mBridgeOnly) {
+                // 定制布局由 HomeClassicActivity 承载：这里只做转交，不再建分类页/推荐位，
+                // 也不注册首帧回调，避免两套首页同时装载配置与 jar。
+                SpiderDebug.log("startup", "home bridge-only skip initView layout=classic");
+                startupOk = true;
+                return;
+            }
             SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
             mResult = Result.empty();
             mHomeResult = Result.empty();
@@ -259,6 +270,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void initAfterFirstFrame() {
+        if (mBridgeOnly) return;
         StartupTrace.marker("home.after_predraw");
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
         App.post(mDelayedInitConfig, 80);
@@ -1781,6 +1793,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     protected void onDestroy() {
+        if (mBridgeOnly) {
+            // 跳板实例不持有任何首页资源：只放掉启动闸门，别动 VodConfig/BaseLoader/Server，
+            // 否则会把真正在跑的 HomeClassicActivity 正在使用的 jar 装载一起清掉（XBPQ PQ 站点即因此全灭）。
+            PreviousProcessCrashRecovery.release(this);
+            cancelPendingStartupTasks();
+            super.onDestroy();
+            return;
+        }
         PreviousProcessCrashRecovery.release(this);
         invalidatePendingFocusRequests();
         if (mFolder != null) mFolder.clearContentFocusRequest();

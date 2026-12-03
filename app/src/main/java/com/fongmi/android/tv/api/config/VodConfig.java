@@ -700,6 +700,10 @@ public class VodConfig extends BaseConfig {
         List<Site> fileSites = loadFileSites(XBPQ_JAR);
         sites.addAll(0, fileSites);
         setSites(sites);
+        String _pq = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| PQ")).count());
+        String _js = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| JS")).count());
+        String _py = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| PY")).count());
+        SpiderDebug.log("config-sites", "total=%s pq=%s js=%s py=%s vodUrl=%s jsonDir=%s", String.valueOf(sites.size()), _pq, _js, _py, String.valueOf(Setting.isSourceAllowed(Setting.SOURCE_VOD_URL)), String.valueOf(new File(CLAN_ROOT + "sites-json").isDirectory()));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         CustomCspSetting.Result custom = CustomCspSetting.inject(getSites());
@@ -866,9 +870,16 @@ public class VodConfig extends BaseConfig {
     private List<Site> loadXbpqSites(String globalSpider) {
         File dir = new File(CLAN_ROOT + "sites-json");
         List<Site> result = new ArrayList<>();
-        if (!dir.exists() || !dir.isDirectory()) return result;
+        if (!dir.exists() || !dir.isDirectory()) {
+            SpiderDebug.log("config-sites", "pq skip reason=no-dir path=%s", dir.getAbsolutePath());
+            return result;
+        }
         List<File> files = listSorted(dir);
-        if (files.isEmpty()) return result;
+        if (files.isEmpty()) {
+            SpiderDebug.log("config-sites", "pq skip reason=empty-dir path=%s", dir.getAbsolutePath());
+            return result;
+        }
+        SpiderDebug.log("config-sites", "pq scan files=%s", String.valueOf(files.size()));
         // 本地 ./jars/XBPQ.jar 不存在时回退全局 spider（可为 http，由 parseJar 下载加载）；
         // 注意 XBPQ_JAR 已被 convert 成 http 地址，本地是否存在必须看真实文件路径。
         String jar = !new File(CLAN_ROOT + "jars/XBPQ.jar").exists() && !TextUtils.isEmpty(globalSpider) ? globalSpider : XBPQ_JAR;
