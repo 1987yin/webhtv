@@ -244,7 +244,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             mHomeResult = Result.empty();
             mClock = Clock.create(mBinding.clock);
             setLogo();
-            syncHomeSiteLock();
             mBinding.progressLayout.showProgress();
             setRecyclerView();
             setViewModel();
@@ -814,10 +813,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void setTitle() {
         mBinding.title.setText(AppBranding.getDisplayName(this, getHome().getDisplayName(), getConfig().getName()));
-    }
-
-    private void syncHomeSiteLock() {
-        mBinding.title.setSiteLocked(Setting.isHomeSiteLock());
     }
 
     private void initConfig() {
@@ -1653,7 +1648,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     protected void onResume() {
         super.onResume();
         mClock.start();
-        syncHomeSiteLock();
         if (mWeb != null) mWeb.onResume();
         FollowingScheduler.ensurePeriodic(this);
         FollowingScheduler.enqueueDueNow(this);
@@ -1687,6 +1681,25 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (mWeb != null) mWeb.onPause();
         super.onPause();
         mClock.stop();
+    }
+
+    @Override
+    public void onTitleLeft() {
+        focusContentFromTitle();
+    }
+
+    @Override
+    public void onTitleRight() {
+        focusContentFromTitle();
+    }
+
+    /**
+     * 原生布局没有独立的功能按钮栏（点播/直播/设置是列表的第一行），
+     * 标题左右键因此不再环跳到按钮栏，而是把焦点交给内容列表。
+     */
+    private void focusContentFromTitle() {
+        mBinding.title.setFocusable(true);
+        mBinding.recycler.post(() -> mBinding.recycler.requestFocus());
     }
 
     @Override
