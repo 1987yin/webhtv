@@ -709,7 +709,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private boolean isTopRow(int position) {
-        int history = mAdapter.indexOf(R.string.home_history);
+        int history = mAdapter.indexOf(R.string.home_recent);
         return history == -1 || position < history;
     }
 
@@ -821,7 +821,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void setAdapter() {
         mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this));
         mAdapter.add(new ListRow(mFuncAdapter = new ArrayObjectAdapter(new FuncPresenter(this))));
-        if (Setting.isHomeHistory()) mAdapter.add(R.string.home_history);
+        if (Setting.isHomeHistory()) mAdapter.add(R.string.home_recent);
         mAdapter.add(R.string.home_recommend);
     }
 
@@ -1138,8 +1138,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             removeHistoryRows();
             return;
         }
-        int headerIndex = mAdapter.indexOf(R.string.home_history);
-        if (headerIndex == -1) mAdapter.add(getRecommendHeaderIndex(), R.string.home_history);
+        int headerIndex = mAdapter.indexOf(R.string.home_recent);
+        if (headerIndex == -1) mAdapter.add(getRecommendHeaderIndex(), R.string.home_recent);
         List<History> items = History.getForDisplay();
         int historyIndex = getHistoryIndex();
         int recommendIndex = getRecommendIndex();
@@ -1151,7 +1151,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void removeHistoryRows() {
-        int headerIndex = mAdapter.indexOf(R.string.home_history);
+        int headerIndex = mAdapter.indexOf(R.string.home_recent);
         if (headerIndex == -1) return;
         int recommendIndex = mAdapter.indexOf(R.string.home_recommend);
         mAdapter.removeItems(headerIndex, recommendIndex - headerIndex);
@@ -1189,7 +1189,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private int getHistoryIndex() {
-        return mAdapter.indexOf(R.string.home_history) + 1;
+        return mAdapter.indexOf(R.string.home_recent) + 1;
     }
 
     private int getRecommendIndex() {
