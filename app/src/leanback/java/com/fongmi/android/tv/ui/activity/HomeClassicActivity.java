@@ -126,7 +126,6 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
     private boolean homeContentShown;
     private long homeLoadedAt;
     private boolean mStartupActionDone;
-    private boolean mSessionRegistered;
     private int mMenuButtonCount;
     /** 首页按钮行的内容宽度（由子项几何算出），0 表示还没算出来。 */
     private int funcContentWidth;
@@ -169,8 +168,6 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        HomeSessions.enter();
-        mSessionRegistered = true;
         SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
         mResult = Result.empty();
         mHomeResult = Result.empty();
@@ -1204,17 +1201,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         PreviousProcessCrashRecovery.release(this);
         if (mWeb != null) mWeb.destroy();
         DLNARendererService.stop(this);
-        // 共享资源只能由最后一个存活的首页释放：切布局时新首页先起来、本实例后销毁，
-        // 这里若无条件清 VodConfig/BaseLoader，会把新首页刚装配好的 XBPQ jar 装载与 27 条 PQ 站点一起清空。
-        boolean lastHome = !mSessionRegistered || HomeSessions.leave();
-        SpiderDebug.log("startup", "home destroy classic last=%s live=%s", lastHome, HomeSessions.count());
-        if (lastHome) {
-            LiveConfig.get().clear();
-            VodConfig.get().clear("leanback-home-classic-destroy");
-            OkHttp.get().clear();
-            Source.get().exit();
-            Server.get().stop();
-        }
+        // 公共单例不归首页生命周期：切布局时新首页先起来、本实例后销毁，在这里清 VodConfig/BaseLoader
+        // 会把新首页刚装配好的 XBPQ jar 装载与 27 条 PQ 站点一起清空。退出走 confirmExitHome 的显式全停。
+        SpiderDebug.log("startup", "home destroy classic keep shared");
         super.onDestroy();
     }
 
