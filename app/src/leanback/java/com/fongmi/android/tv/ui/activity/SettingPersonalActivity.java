@@ -224,12 +224,17 @@ public class SettingPersonalActivity extends BaseActivity {
     }
 
     /**
-     * 首页布局切换：两套布局共用同一份「首页按钮」配置与启动直达设置，切换后回首页即生效。
+     * 首页布局切换：两套布局共用同一份「首页按钮」配置与启动直达设置。
+     *
+     * <p>首页是另一个 Activity，只改设置要等它下一次 onCreate 才会换布局，用户看到的是
+     * “切了没反应”。所以切完直接清掉当前任务、按新设置重建首页，让切换当场生效。</p>
      */
     private void setHomeLayout(View view) {
         Setting.putHomeClassicLayout(!Setting.isHomeClassicLayout());
-        setText();
         Notify.show(R.string.home_layout_switch_hint);
+        Intent intent = new Intent(this, HomeEntryActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
     }
 
     private void setHomeMenuKey(View view) {
