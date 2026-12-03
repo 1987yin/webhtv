@@ -698,6 +698,7 @@ public class VodConfig extends BaseConfig {
             sites.addAll(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         }
         List<Site> fileSites = loadFileSites(XBPQ_JAR);
+        SpiderDebug.log("config-sites", "file-sites built=%s jsonAllowed=%s mask=%s", String.valueOf(fileSites.size()), String.valueOf(Setting.isSourceAllowed(Setting.SOURCE_SITES_JSON)), String.valueOf(Setting.getSourceBlockMask()));
         sites.addAll(0, fileSites);
         setSites(sites);
         String _pq = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| PQ")).count());
@@ -850,21 +851,28 @@ public class VodConfig extends BaseConfig {
     private List<Site> loadFileSites(String globalSpider) {
         List<Site> result = new ArrayList<>();
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_JSON)) {
-            try { result.addAll(loadXbpqSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadXbpqSites(globalSpider)); } catch (Throwable e) { logFileSites("json", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_JS)) {
-            try { result.addAll(loadJsSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadJsSites(globalSpider)); } catch (Throwable e) { logFileSites("js", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_PY)) {
-            try { result.addAll(loadPySites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadPySites(globalSpider)); } catch (Throwable e) { logFileSites("py", e); }
         }
         if (Setting.isIdjSitesEnabled()) {
-            try { result.addAll(IdjPluginStore.sites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(IdjPluginStore.sites(globalSpider)); } catch (Throwable e) { logFileSites("idj", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_RAW)) {
-            try { result.addAll(loadRawSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadRawSites(globalSpider)); } catch (Throwable e) { logFileSites("raw", e); }
         }
         return result;
+    }
+
+    /** 文件源分支以前一律静默丢弃异常，PQ 站点整批消失时无从判断；这里把来源与异常原文留痕。 */
+    private static void logFileSites(String branch, Throwable e) {
+        Throwable cause = e.getCause() == null ? e : e.getCause();
+        SpiderDebug.log("config-sites", "file-sites error branch=%s type=%s msg=%s", branch, cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+        SpiderDebug.log("config-sites", e);
     }
 
     private List<Site> loadXbpqSites(String globalSpider) {
@@ -885,17 +893,25 @@ public class VodConfig extends BaseConfig {
         String jar = !new File(CLAN_ROOT + "jars/XBPQ.jar").exists() && !TextUtils.isEmpty(globalSpider) ? globalSpider : XBPQ_JAR;
         BaseLoader.get().parseJar(jar, true);
         for (File file : files) {
-            FileMeta meta = parseFileMeta(file.getName());
-            if (meta.name.isEmpty()) continue;
-            Site site = Site.get("XBPQ_" + file.getName() + "_file", meta.name);
-            site.setType(3);
-            site.setApi("csp_XBPQ");
-            site.setExt(UrlUtil.convert("clan://sites-json/" + file.getName()));
-            site.setJar(jar);
-            site.setName(meta.name + " | PQ");
-            meta.apply(site);
-            result.add(site);
+            try {
+                FileMeta meta = parseFileMeta(file.getName());
+                if (meta.name.isEmpty()) {
+                    SpiderDebug.log("config-sites", "pq skip name-empty file=%s", file.getName());
+                    continue;
+                }
+                Site site = Site.get("XBPQ_" + file.getName() + "_file", meta.name);
+                site.setType(3);
+                site.setApi("csp_XBPQ");
+                site.setExt(UrlUtil.convert("clan://sites-json/" + file.getName()));
+                site.setJar(jar);
+                site.setName(meta.name + " | PQ");
+                meta.apply(site);
+                result.add(site);
+            } catch (Throwable e) {
+                SpiderDebug.log("config-sites", "pq skip file=%s type=%s msg=%s", file.getName(), e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+            }
         }
+        SpiderDebug.log("config-sites", "pq built=%s", String.valueOf(result.size()));
         return result;
     }
 
