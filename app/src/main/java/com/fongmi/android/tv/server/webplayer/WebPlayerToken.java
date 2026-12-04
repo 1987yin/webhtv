@@ -2,7 +2,7 @@ package com.fongmi.android.tv.server.webplayer;
 
 import android.text.TextUtils;
 
-import com.fongmi.android.tv.setting.Prefers;
+import com.github.catvod.utils.Prefers;
 import com.github.catvod.crawler.SpiderDebug;
 
 import java.security.SecureRandom;

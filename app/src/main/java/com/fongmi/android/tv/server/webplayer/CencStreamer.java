@@ -48,7 +48,7 @@ public final class CencStreamer {
         CencRegistry.Item item = CencRegistry.find(url);
         if (item == null) {
             SpiderDebug.log(TAG, "prepare failed url=%s cost=%dms", shortUrl(url), System.currentTimeMillis() - start);
-            return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_GATEWAY, "text/plain; charset=utf-8",
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain; charset=utf-8",
                     "该加密源无法在服务端解密（索引或密钥不匹配）");
         }
         CencIndex index = item.index();

@@ -150,7 +150,7 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "api rejected: port not ready");
             return json("{\"error\":\"本地服务端口未就绪\"}");
         }
-        String query = cleanQuery(session.getQueryParameterString());
+        String query = cleanQuery(session.getParms());
         String target = "http://127.0.0.1:" + port + "/vod/api" + (TextUtils.isEmpty(query) ? "" : "?" + query);
         long start = System.currentTimeMillis();
         try (okhttp3.Response upstream = OkHttp.client(60000).newCall(new Request.Builder().url(target).get().build()).execute()) {
@@ -167,15 +167,16 @@ public class WebPlayerApi implements Process {
         }
     }
 
-    private String cleanQuery(String raw) {
-        if (TextUtils.isEmpty(raw)) return "";
+    /** 用已解析的参数重建查询串：去掉令牌 k，其余原样百分比编码后转发给 /vod/api。 */
+    private String cleanQuery(Map<String, String> params) {
+        if (params == null || params.isEmpty()) return "";
         StringBuilder builder = new StringBuilder();
-        for (String part : raw.split("&")) {
-            if (part.isEmpty()) continue;
-            String name = part.contains("=") ? part.substring(0, part.indexOf('=')) : part;
-            if ("k".equals(name)) continue;
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            if ("k".equals(entry.getKey())) continue;
+            String value = entry.getValue();
+            if (value == null) continue;
             if (builder.length() > 0) builder.append('&');
-            builder.append(part);
+            builder.append(encode(entry.getKey())).append('=').append(encode(value));
         }
         return builder.toString();
     }
