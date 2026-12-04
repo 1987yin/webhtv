@@ -97,7 +97,10 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
                 .setCodecAdapterFactory(codecAdapterFactory)
                 .setMediaCodecSelector(mediaCodecSelector)
                 .setAllowedJoiningTimeMs(allowedJoiningTimeMs)
-                .setEnableDecoderFallback(enableDecoderFallback)
+                // 实测机型（Redmi 8A / Android 10）：HEVC 首候选 qcom OMX 报 720p 上限，
+                // 1080p 初始化 -49999 后整条轨直接落到软解；同机别的播放器能硬解 1080p。
+                // 这里让媒体层继续尝试下一个平台候选，而不是一次失败就判死。
+                .setEnableDecoderFallback(true)
                 .setEventHandler(eventHandler)
                 .setEventListener(eventListener)
                 .setMaxDroppedFramesToNotify(

@@ -529,8 +529,16 @@ public class ExoUtil {
     }
 
     private static void applyEnhancedVideoProfile(DefaultTrackSelector.Parameters.Builder builder, EnhancedVideoProfile profile) {
+        // 实测机型（Redmi 8A / Android 10）把该机 HEVC 硬解自报成 1280x720@30，
+        // 1922x1080 的片源因此被判成超出约束；同一台机器上别的播放器能硬解 1080p。
+        // 选轨上限改用屏幕能力（长边至少按 1080p 计），不再拿解码器自报能力当硬门槛。
+        DisplayProfile display = getDisplayProfile(App.get());
+        int longSide = Math.max(Math.max(display.width(), display.height()), 1920);
+        int maxFrameRate = display.currentRefreshRate() > 0
+                ? Math.max(30, Math.round(display.currentRefreshRate()))
+                : 60;
         applyVideoLimit(builder, new ExoAutomaticVideoConstraintPolicy.Limit(
-                profile.width(), profile.height(), profile.frameRate(), profile.maxVideoBitrate()));
+                longSide, longSide, maxFrameRate, profile.maxVideoBitrate()));
     }
 
     private static void applyVideoLimit(
@@ -594,7 +602,34 @@ public class ExoUtil {
         ExoPlaybackCapability.DecoderCapability decoderCapability = new ExoPlaybackCapability.DecoderCapability(codec.name(), MediaFormat.MIMETYPE_VIDEO_HEVC, codec.profile().width(), codec.profile().height(), codec.profile().frameRate(), codec.profile().bitrate(), codec.profile().maxVideoBitrate(), codec.supported(), codec.performancePoint());
         ExoPlaybackCapability.Report report = ExoPlaybackCapability.Report.deviceOnly(displayCapability, decoderCapability);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("exo-capability", "display=max%dx%d current=%dx%d@%.3f decoder=%s %s", display.width(), display.height(), display.currentWidth(), display.currentHeight(), display.currentRefreshRate(), codec.name(), codec.profileText());
+        logVideoDecoderCandidates();
         return report;
+    }
+
+    /** 把平台声明的每个 HEVC 解码器与其真实能力打印出来，用于判定“上报能力 ≠ 实际能力”。 */
+    private static void logVideoDecoderCandidates() {
+        if (!SpiderDebug.isEnabled()) return;
+        try {
+            for (android.media.MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (info.isEncoder()) continue;
+                android.media.MediaCodecInfo.VideoCapabilities caps = getVideoCapabilities(info, MediaFormat.MIMETYPE_VIDEO_HEVC);
+                if (caps == null) continue;
+                boolean size1080 = supportsSize(caps, 1920, 1080);
+                boolean rate1080 = supportsRate(caps, 1920, 1080, 30);
+                boolean size720 = supportsSize(caps, 1280, 720);
+                SpiderDebug.log("exo-codec-list", "%s hw=%s 1920x1080=%s 1080p30=%s 720p=%s",
+                        info.getName(), isHardwareCodec(info), size1080, rate1080, size720);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean supportsRate(android.media.MediaCodecInfo.VideoCapabilities caps, int width, int height, double frameRate) {
+        try {
+            return caps.areSizeAndRateSupported(width, height, frameRate);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static CodecVideoProfile toCodecVideoProfile(ExoPlaybackCapability.DecoderCapability decoder) {
@@ -1319,7 +1354,20 @@ public class ExoUtil {
                 // the switch off the list stays hardware-only, the track is reported
                 // unsupported, and the OSD tells the user to switch manually instead
                 // of letting a software decoder frame under a hard-decode label.
-                return hardwareInfos.isEmpty() && PlaybackPerformanceSetting.isDecoderFallbackEnabled() ? infos : hardwareInfos;
+                if (hardwareInfos.isEmpty()) {
+                    return PlaybackPerformanceSetting.isDecoderFallbackEnabled() ? infos : hardwareInfos;
+                }
+                if (!PlaybackPerformanceSetting.isDecoderFallbackEnabled() || hardwareInfos.size() == infos.size()) {
+                    return hardwareInfos;
+                }
+                // 硬解仍排在最前；平台软件解码器只作为媒体层的最后兜底候选追加在尾部，
+                // 这样首个硬解候选初始化失败时还能继续试下一个，而不是直接整机切软解。
+                List<MediaCodecInfo> ordered = new ArrayList<>(infos.size());
+                ordered.addAll(hardwareInfos);
+                for (MediaCodecInfo info : infos) {
+                    if (!hardwareInfos.contains(info)) ordered.add(info);
+                }
+                return ordered;
             };
         }
 
