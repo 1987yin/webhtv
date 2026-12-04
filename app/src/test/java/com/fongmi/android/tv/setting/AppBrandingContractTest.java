@@ -166,8 +166,9 @@ public class AppBrandingContractTest {
         assertLauncherAliases(mobile, false);
         assertLauncherAliases(leanback, true);
 
+        // 手机端只有一套首页（2 个别名）；电视端两套首页各一对别名，运行时按布局启用其中一对。
         assertEquals(2, countOccurrences(mobile, "android:label=\"@string/app_name\""));
-        assertEquals(2, countOccurrences(leanback, "android:label=\"@string/app_name\""));
+        assertEquals(4, countOccurrences(leanback, "android:label=\"@string/app_name\""));
         assertEquals(0, countOccurrences(mobile, "@string/app_name_history"));
         assertEquals(0, countOccurrences(leanback, "@string/app_name_history"));
     }
@@ -178,15 +179,22 @@ public class AppBrandingContractTest {
         assertTrue(manifest.contains("android:targetActivity=\".ui.activity.HomeActivity\""));
         assertTrue(manifest.contains("android:enabled=\"true\""));
         assertTrue(manifest.contains("android:enabled=\"false\""));
-        if (leanback) assertTrue(manifest.contains("android.intent.category.LEANBACK_LAUNCHER"));
+        if (leanback) {
+            assertTrue(manifest.contains("android.intent.category.LEANBACK_LAUNCHER"));
+            // 定制首页也必须是别名直连，不能再有"空壳 Activity 转发"的中间层。
+            assertTrue(manifest.contains(".ui.activity.HomeClassicActivityCurrent"));
+            assertTrue(manifest.contains(".ui.activity.HomeClassicActivityHistory"));
+            assertTrue(manifest.contains("android:targetActivity=\".ui.activity.HomeClassicActivity\""));
+            assertFalse(manifest.contains(".ui.activity.HomeEntryActivity"));
+        }
     }
 
     @Test
     public void tvBannerIsProvidedPerDensityAtFullResolution() throws Exception {
         String manifest = read("app/src/leanback/AndroidManifest.xml");
-        // 两个启动器入口（application 与 current alias）都必须带横幅，
+        // 每个启动器入口（application 与两套首页的 current 别名）都必须带横幅，
         // 只给 application 会让 TV 桌面的 alias 磁贴缺图。
-        assertEquals(2, countOccurrences(manifest, "android:banner=\"@mipmap/ic_banner\""));
+        assertEquals(3, countOccurrences(manifest, "android:banner=\"@mipmap/ic_banner\""));
 
         // 每档按 320x180 dp 出图，即官方 xhdpi 最小尺寸 320x180 px 的 2 倍。
         // 磁贴按 dp 画，只给最小尺寸时 1080p/4K 电视只能放大位图，字标出锯齿。

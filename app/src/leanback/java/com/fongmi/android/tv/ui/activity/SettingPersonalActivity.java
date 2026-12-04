@@ -273,6 +273,8 @@ public class SettingPersonalActivity extends BaseActivity {
      */
     private void setHomeLayout(View view) {
         Setting.putHomeClassicLayout(!Setting.isHomeClassicLayout());
+        // 启动器别名跟着布局走：先切别名，再重建任务，否则下次从桌面启动会打到旧布局上。
+        AppBranding.applyLauncherIcon(this);
         Notify.show(R.string.home_layout_switch_hint);
         startActivity(HomeEntryActivity.intent(this)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));

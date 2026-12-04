@@ -206,7 +206,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // 首页布局：本文件是原生（上游那套分类页），定制布局在 HomeClassicActivity。
-        // 启动器别名直接指向本类；切到定制布局时在这里转交 HomeClassicActivity（外部 Intent 也走这条路）。
+        // 启动器别名直接指向各自的首页 Activity；只有在外部 Intent 或别名没同步过来时，
+        // 才会在这里转交一次（见下方分支注释），冷启动不再经过任何中间层。
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
@@ -217,7 +218,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
             if (Setting.isHomeClassicLayout()) {
-                // 外部入口（搜索、打开视频、历史快捷方式等）仍可能直接落到本类，这里按设置转交。
+                // 启动器入口已由别名直接指向 HomeClassicActivity，正常冷启动不会走到这里。
+                // 剩下两类情况：①外部入口（分享/搜索/打开链接）直接落到本类；②别名因系统原因没同步过来。
+                // 前者本来就该交给定制首页处理；后者顺手把别名纠正回来，下次启动就是直连。
+                AppBranding.applyLauncherIcon(this);
                 Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
                 startActivity(intent);
                 finish();

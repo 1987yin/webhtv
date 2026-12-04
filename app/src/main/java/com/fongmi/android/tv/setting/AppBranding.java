@@ -32,6 +32,8 @@ public final class AppBranding {
     private static final String ICON_KEY = "app_branding_icon";
     private static final String ALIAS_SUFFIX_CURRENT = "Current";
     private static final String ALIAS_SUFFIX_HISTORY = "History";
+    /** 电视端定制首页的类名（main 源集不能直接引用 leanback 的类，只能按名称拼别名）。 */
+    private static final String CLASSIC_HOME_ACTIVITY = "com.fongmi.android.tv.ui.activity.HomeClassicActivity";
     private static final int LOGO_RENDER_SIZE = 192;
 
     private static int cachedLogoMode = -1;
@@ -143,8 +145,45 @@ public final class AppBranding {
     public static void applyLauncherIcon(@NonNull Context context) {
         boolean history = getIconMode(context) == ICON_HISTORY;
         String homeActivity = HomeActivity.class.getName();
-        setComponentEnabled(context, launcherAliasClassName(homeActivity, ICON_CURRENT), !history);
-        setComponentEnabled(context, launcherAliasClassName(homeActivity, ICON_HISTORY), history);
+        String nativeCurrent = launcherAliasClassName(homeActivity, ICON_CURRENT);
+        String nativeHistory = launcherAliasClassName(homeActivity, ICON_HISTORY);
+        String classicCurrent = launcherAliasClassName(CLASSIC_HOME_ACTIVITY, ICON_CURRENT);
+        String classicHistory = launcherAliasClassName(CLASSIC_HOME_ACTIVITY, ICON_HISTORY);
+        // 手机端没有定制首页，清单里也没有这对别名：先确认组件存在，再按布局选择。
+        boolean classicSupported = componentExists(context, classicCurrent);
+        boolean classic = classicSupported && Setting.isHomeClassicLayout();
+        // 先启用目标别名再停用其余：启动器列表里始终保留一个可用入口，不会出现"图标消失"的空窗。
+        if (classic) {
+            setComponentEnabled(context, history ? classicHistory : classicCurrent, true);
+            setComponentEnabled(context, history ? classicCurrent : classicHistory, false);
+            setComponentEnabled(context, nativeCurrent, false);
+            setComponentEnabled(context, nativeHistory, false);
+        } else {
+            setComponentEnabled(context, history ? nativeHistory : nativeCurrent, true);
+            setComponentEnabled(context, history ? nativeCurrent : nativeHistory, false);
+            if (classicSupported) {
+                setComponentEnabled(context, classicCurrent, false);
+                setComponentEnabled(context, classicHistory, false);
+            }
+        }
+    }
+
+    /** 启动器实际生效的别名：布局决定指向哪个首页，图标设置决定用哪一套图标。 */
+    @NonNull
+    private static ComponentName launcherComponent(@NonNull Context context) {
+        int mode = normalizeIconMode(getIconMode(context));
+        String home = CLASSIC_HOME_ACTIVITY;
+        if (!componentExists(context, launcherAliasClassName(home, mode))) home = HomeActivity.class.getName();
+        return new ComponentName(context.getPackageName(), launcherAliasClassName(home, mode));
+    }
+
+    private static boolean componentExists(@NonNull Context context, @NonNull String className) {
+        try {
+            context.getPackageManager().getActivityInfo(new ComponentName(context.getPackageName(), className), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     static String launcherAliasClassName(@NonNull String homeActivityClassName, int mode) {
@@ -154,10 +193,9 @@ public final class AppBranding {
 
     @NonNull
     public static Intent launcherIntent(@NonNull Context context) {
-        String alias = launcherAliasClassName(HomeActivity.class.getName(), getIconMode(context));
         return new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
-                .setComponent(new ComponentName(context.getPackageName(), alias));
+                .setComponent(launcherComponent(context));
     }
 
     private static void setComponentEnabled(@NonNull Context context, @NonNull String className, boolean enabled) {
