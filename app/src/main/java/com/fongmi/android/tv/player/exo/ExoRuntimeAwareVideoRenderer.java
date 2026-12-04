@@ -12,6 +12,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 
+import com.github.catvod.crawler.SpiderDebug;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,6 +55,31 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
         return "MediaCodecVideoRenderer-RuntimeProfile";
     }
 
+    /**
+     * 真正初始化的解码器名只有这里能拿到；日志里此前一律是 RuntimeProfile 这个假名，
+     * 无法判断「最终跑的是哪颗 codec、初始化耗时多少、用的什么尺寸」。
+     */
+    @Override
+    protected void onCodecInitialized(String name, MediaCodecAdapter.Configuration configuration,
+            long initializedTimestampMs, long initializationDurationMs) {
+        super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs);
+        if (!SpiderDebug.isEnabled()) return;
+        Format format = null;
+        try {
+            format = configuration == null ? null : configuration.format;
+        } catch (Throwable ignored) {
+        }
+        SpiderDebug.log("exo-codec-init",
+                "decoder=%s size=%dx%d@%.2f mime=%s tunneling=%s initMs=%d",
+                name,
+                format == null ? 0 : format.width,
+                format == null ? 0 : format.height,
+                format == null ? 0f : format.frameRate,
+                format == null ? "-" : format.sampleMimeType,
+                output.tunneling(),
+                initializationDurationMs);
+    }
+
     @Override
     protected List<MediaCodecInfo> getDecoderInfos(
             MediaCodecSelector selector,
@@ -78,6 +105,21 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
                 continue;
             }
             allowed.add(info);
+        }
+        if (SpiderDebug.isEnabled()) {
+            StringBuilder kept = new StringBuilder();
+            StringBuilder dropped = new StringBuilder();
+            for (MediaCodecInfo info : infos) {
+                if (info == null) continue;
+                boolean excluded = !allowed.contains(info);
+                StringBuilder target = excluded ? dropped : kept;
+                if (target.length() > 0) target.append(',');
+                target.append(info.name);
+            }
+            SpiderDebug.log("exo-codec-filter",
+                    "mime=%s size=%dx%d@%.2f secure=%s tunneling=%s kept=[%s] excluded=[%s]",
+                    format.sampleMimeType, format.width, format.height, format.frameRate,
+                    secure, output.tunneling(), kept, dropped);
         }
         ExoDiagnosticCodecAdapter.candidates(diagnostics, allowed, format.sampleMimeType, secure, output.tunneling(), "runtime-renderer-final-order");
         return allowed;
