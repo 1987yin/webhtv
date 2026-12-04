@@ -169,10 +169,30 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     /** 定制布局下本实例只是跳板：不建界面、不排任务、销毁时也不拆公共装载层。 */
     private boolean mBridgeOnly;
+    /** 兜底：转交彻底失败时用本标记让本类放弃跳板、直接渲染原生首页，界面一定出得来。 */
+    public static final String EXTRA_FORCE_NATIVE = "home_force_native";
     /** 转交目标页后最多等这么久再退出，兜住"目标页没起来/onStop 没回调"的极端情况。 */
-    private static final long BRIDGE_FINISH_FALLBACK_MS = 3000;
+    private static final long BRIDGE_FINISH_FALLBACK_MS = 5000;
+    /** 单次转交后等目标页起来的观察窗口。 */
+    private static final long BRIDGE_SETTLE_MS = 1200;
+    private boolean mBridgeHandedOff;
+    private boolean mBridgeCovered;
+    private int mBridgeAttempt;
     private final Runnable mBridgeFinish = () -> {
         if (!isFinishing() && !isDestroyed()) finish();
+    };
+    private final Runnable mBridgeCheck = () -> {
+        if (isFinishing() || isDestroyed() || mBridgeCovered) return;
+        SpiderDebug.log("startup", "home bridge attempt=%d not-covered", mBridgeAttempt);
+        if (mBridgeAttempt >= 2) {
+            // 转交两种方式都没把定制首页拉起来：本实例改渲染原生首页，保证界面可用。
+            SpiderDebug.log("startup", "home bridge all attempts failed, render native");
+            mBridgeOnly = false;
+            getIntent().putExtra(EXTRA_FORCE_NATIVE, true);
+            recreate();
+            return;
+        }
+        bridgeAttempt();
     };
     private final Runnable mDelayedPermissionRequest = () -> {
         if (!isFinishing() && !isDestroyed()) PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
@@ -221,21 +241,12 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             // 早期版本把“切定制布局”放在它前面就 finish，系统判为未调用父类，
             // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
-            if (Setting.isHomeClassicLayout()) {
+            if (Setting.isHomeClassicLayout() && !isForceNative()) {
                 // 外部入口（搜索、打开视频、历史快捷方式、桌面缓存的旧组件）仍可能直接落到本类，这里按设置转交。
-                // 不能在这里立刻 finish()：目标页还没入栈，任务栈会短暂变空，系统/桌面重新投递 LAUNCHER Intent，
-                // 表现为同一个实例反复 create → destroy（"切原生后退出就再也起不来"）。改成交出控制权后再退出：
-                // onStop（目标页已经覆盖本页）时 finish，3 秒兜底。父类 super.onCreate 已走过，不会 SuperNotCalledException。
+                // 转交不在 onCreate 里做（此刻本页还不可见，Android 10+ 会按后台启动拦掉，目标页连日志都没有），
+                // 交给 onPostResume；目标页入栈后再退出，任务栈不会出现空窗口。
                 mBridgeOnly = true;
-                try {
-                    startActivity(new Intent(getIntent()).setClass(this, HomeClassicActivity.class));
-                } catch (Throwable e) {
-                    // 目标页起不来（组件被禁用/未导出/清单缺失）时把原文留住，别让它表现成"界面没反应"。
-                    SpiderDebug.log("startup", "home bridge start failed type=%s msg=%s", e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
-                }
-                overridePendingTransition(0, 0);
-                App.post(mBridgeFinish, BRIDGE_FINISH_FALLBACK_MS);
-                SpiderDebug.log("startup", "home bridge handoff layout=classic fallback=%sms", String.valueOf(BRIDGE_FINISH_FALLBACK_MS));
+                SpiderDebug.log("startup", "home bridge pending layout=classic fallback=%sms", String.valueOf(BRIDGE_FINISH_FALLBACK_MS));
                 return;
             }
             // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
@@ -258,7 +269,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
-            mBridgeOnly = Setting.isHomeClassicLayout();
+            mBridgeOnly = Setting.isHomeClassicLayout() && !isForceNative();
             if (mBridgeOnly) {
                 // 定制布局由 HomeClassicActivity 承载：这里只做转交，不再建分类页/推荐位，
                 // 也不注册首帧回调，避免两套首页同时装载配置与 jar。
@@ -1806,10 +1817,42 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     protected void onStop() {
         super.onStop();
         // 跳板实例：目标首页已经把本页盖住（说明它真的进来了），这时候才退出，任务栈里始终有目标页。
-        if (mBridgeOnly && !isFinishing()) {
-            SpiderDebug.log("startup", "home bridge finish on stop");
-            finish();
+        if (mBridgeOnly) {
+            mBridgeCovered = true;
+            if (!isFinishing()) {
+                SpiderDebug.log("startup", "home bridge covered attempt=%d, finish bridge", mBridgeAttempt);
+                finish();
+            }
         }
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        if (!mBridgeOnly || mBridgeHandedOff) return;
+        mBridgeHandedOff = true;
+        App.post(mBridgeFinish, BRIDGE_FINISH_FALLBACK_MS);
+        bridgeAttempt();
+    }
+
+    private boolean isForceNative() {
+        Intent intent = getIntent();
+        return intent != null && intent.getBooleanExtra(EXTRA_FORCE_NATIVE, false);
+    }
+
+    /** 与入口页同样的逐级尝试：干净 Intent / 原样拷贝启动器 Intent；都不行则由调用方改渲染原生。 */
+    private void bridgeAttempt() {
+        mBridgeAttempt++;
+        String kind = mBridgeAttempt == 1 ? "clean" : "copy-launcher";
+        Intent intent = mBridgeAttempt == 1 ? new Intent(this, HomeClassicActivity.class) : new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
+        SpiderDebug.log("startup", "home bridge attempt=%d kind=%s", mBridgeAttempt, kind);
+        try {
+            startActivity(intent);
+            overridePendingTransition(0, 0);
+        } catch (Throwable e) {
+            SpiderDebug.log("startup", "home bridge attempt=%d kind=%s failed type=%s msg=%s", mBridgeAttempt, kind, e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+        }
+        App.post(mBridgeCheck, BRIDGE_SETTLE_MS);
     }
 
     private void cancelPendingStartupTasks() {
@@ -1822,6 +1865,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             // 跳板实例不持有任何首页资源：只放掉启动闸门，别动 VodConfig/BaseLoader/Server，
             // 否则会把真正在跑的 HomeClassicActivity 正在使用的 jar 装载一起清掉（XBPQ PQ 站点即因此全灭）。
             App.post(mBridgeFinish, -1);
+            App.post(mBridgeCheck, -1);
             PreviousProcessCrashRecovery.release(this);
             cancelPendingStartupTasks();
             super.onDestroy();
