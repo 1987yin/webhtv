@@ -52,6 +52,11 @@ public class WebPlayerApi implements Process {
     private static final String CENC = PATH + "/cenc";
     private static final String API = PATH + "/api";
     private static final String ASSETS = PATH + "/assets/";
+    private static final String PROBE = PATH + "/probe";
+    private static final String HANDOFF = PATH + "/playlist.m3u";
+    /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
+    private static final long PROBE_TTL = 3 * 60 * 1000L;
+    private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final String MIME_M3U8 = "application/vnd.apple.mpegurl; charset=utf-8";
 
@@ -78,6 +83,8 @@ public class WebPlayerApi implements Process {
             if (API.equals(url)) return api(session);
             if (STREAM.equals(url)) return stream(session);
             if (CENC.equals(url)) return cenc(session);
+            if (PROBE.equals(url)) return probe(session);
+            if (HANDOFF.equals(url)) return handoff(session);
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {
@@ -102,7 +109,7 @@ public class WebPlayerApi implements Process {
     private Response unauthorized() {
         Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.UNAUTHORIZED,
                 "text/html; charset=utf-8",
-                "<meta charset=\"utf-8\"><p>网播服务：令牌无效或已过期。</p><p>请在手机端 更多 → 网播服务 里复制最新链接。</p>");
+                "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>webhtv网页播放器</title><p>webhtv网页播放器：令牌无效或已过期。</p><p>请在手机端 更多 → 网播服务 里复制最新链接。</p>");
         response.addHeader("Cache-Control", "no-store");
         return response;
     }
@@ -112,8 +119,9 @@ public class WebPlayerApi implements Process {
         Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN,
                 "text/html; charset=utf-8",
                 "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                        + "<title>webhtv网页播放器</title>"
                         + "<body style=\"background:#0f1216;color:#e6e9ef;font:15px/1.6 -apple-system,system-ui,sans-serif;padding:24px\">"
-                        + "<p>网播服务未开启。</p><p>请在手机端 App 里打开 更多 → 网播服务，开启服务后再访问。</p></body>");
+                        + "<p>webhtv网页播放器未开启。</p><p>请在手机端 App 里打开 更多 → 网播服务，开启服务后再访问。</p></body>");
         response.addHeader("Cache-Control", "no-store");
         return response;
     }
@@ -196,6 +204,113 @@ public class WebPlayerApi implements Process {
             builder.append(encode(entry.getKey())).append('=').append(encode(value));
         }
         return builder.toString();
+    }
+
+    /**
+     * 容器/编码探测：浏览器解不了 MKV、HEVC 这类格式，等它黑屏再报错体验很差，
+     * 所以起播前先读上游头部（最多 256KB）判断容器与编码，前端据此决定是否直接交给本机播放器。
+     * 任何异常都返回 supported=true，绝不因为探测失败而挡住播放。
+     */
+    private Response probe(IHTTPSession session) {
+        String target = session.getParms().get("u");
+        String headers = session.getParms().get("h");
+        if (!isHttp(target)) return json(probeJson("unknown", "unknown", true, ""));
+        String key = target + "|" + (headers == null ? "" : headers);
+        Object[] cached = PROBE_CACHE.get(key);
+        if (cached != null && System.currentTimeMillis() - (Long) cached[1] < PROBE_TTL) return json((String) cached[0]);
+        String body = probeOf(target, headers);
+        PROBE_CACHE.put(key, new Object[]{body, System.currentTimeMillis()});
+        if (PROBE_CACHE.size() > 200) PROBE_CACHE.clear();
+        return json(body);
+    }
+
+    private String probeOf(String target, String headers) {
+        long start = System.currentTimeMillis();
+        try {
+            Request.Builder builder = new Request.Builder().url(target).header("Range", "bytes=0-262143");
+            applyHeaders(builder, headers);
+            try (okhttp3.Response upstream = OkHttp.client(15000).newCall(builder.build()).execute()) {
+                if (!upstream.isSuccessful() || upstream.body() == null) return probeJson("unknown", "unknown", true, "");
+                byte[] buffer = new byte[262144];
+                int read = 0;
+                InputStream input = upstream.body().byteStream();
+                while (read < buffer.length) {
+                    int n = input.read(buffer, read, buffer.length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                String[] result = classify(buffer, read);
+                boolean supported = !"mkv".equals(result[0]) && !"hevc".equals(result[1]);
+                String hint = "";
+                if (!supported) {
+                    hint = "mkv".equals(result[0])
+                            ? "这条是 MKV 容器，浏览器一般无法解码"
+                            : "这条是 HEVC(H.265) 编码，多数浏览器无法解码";
+                }
+                SpiderDebug.log(TAG, "probe %s container=%s codec=%s in %sms", shortUrl(target), result[0], result[1], System.currentTimeMillis() - start);
+                return probeJson(result[0], result[1], supported, hint);
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "probe failed %s: %s", shortUrl(target), e.getMessage());
+            return probeJson("unknown", "unknown", true, "");
+        }
+    }
+
+    /** 只认文件头：EBML 魔数=MKV，ftyp=MP4，0x47 同步字节=TS，FLV 头；编码靠轨道/样本里的四字符码。 */
+    private String[] classify(byte[] buffer, int length) {
+        if (length >= 4 && (buffer[0] & 0xFF) == 0x1A && (buffer[1] & 0xFF) == 0x45
+                && (buffer[2] & 0xFF) == 0xDF && (buffer[3] & 0xFF) == 0xA3) {
+            return new String[]{"mkv", codecOf(buffer, length, "V_MPEGH/ISO/HEVC", "hevc", "V_MPEG4/ISO/AVC", "h264", "V_AV1", "av1")};
+        }
+        if (length >= 8 && buffer[4] == 'f' && buffer[5] == 't' && buffer[6] == 'y' && buffer[7] == 'p') {
+            return new String[]{"mp4", codecOf(buffer, length, "hvc1", "hevc", "hev1", "hevc", "avc1", "h264", "av01", "av1")};
+        }
+        if (length > 188 + 4 && (buffer[0] & 0xFF) == 0x47 && (buffer[188] & 0xFF) == 0x47) {
+            return new String[]{"ts", codecOf(buffer, length, "hvc1", "hevc", "hev1", "hevc", "avc1", "h264", "av01", "av1")};
+        }
+        if (length >= 4 && buffer[0] == 'F' && buffer[1] == 'L' && buffer[2] == 'V') return new String[]{"flv", "h264"};
+        return new String[]{"unknown", "unknown"};
+    }
+
+    /** 在样本里找四字符编码标识（大小写不敏感），找不到就当未知，不阻断播放。 */
+    private String codecOf(byte[] buffer, int length, String... pairs) {
+        String text = new String(buffer, 0, length, java.nio.charset.StandardCharsets.ISO_8859_1).toLowerCase(Locale.US);
+        for (int i = 0; i + 1 < pairs.length; i += 2) if (text.contains(pairs[i].toLowerCase(Locale.US))) return pairs[i + 1];
+        return "unknown";
+    }
+
+    private String probeJson(String container, String codec, boolean supported, String hint) {
+        return "{\"container\":\"" + container + "\",\"codec\":\"" + codec
+                + "\",\"supported\":" + supported + ",\"hint\":\"" + hint + "\"}";
+    }
+
+    /**
+     * 交接给本机播放器：生成一个 .m3u 播放列表，里面的地址仍是带令牌的代理地址，
+     * 所以鉴权、请求头、加密源解密都还在手机端这边，浏览器只是把文件交给系统默认播放器。
+     */
+    private Response handoff(IHTTPSession session) {
+        String target = session.getParms().get("u");
+        String headers = session.getParms().get("h");
+        String key = session.getParms().get("key");
+        String title = session.getParms().get("t");
+        if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
+        String host = session.getHeaders().get("host");
+        if (TextUtils.isEmpty(host)) return Nano.error(Response.Status.BAD_REQUEST, "Missing host");
+        StringBuilder url = new StringBuilder("http://").append(host);
+        if (!TextUtils.isEmpty(key)) {
+            url.append(CENC).append("?u=").append(encode(target)).append("&key=").append(encode(key));
+        } else {
+            url.append(STREAM).append("?u=").append(encode(target));
+        }
+        if (!TextUtils.isEmpty(headers)) url.append("&h=").append(encode(headers));
+        url.append("&k=").append(WebPlayerToken.get());
+        String name = TextUtils.isEmpty(title) ? "webhtv" : title.replace('\r', ' ').replace('\n', ' ').trim();
+        String body = "#EXTM3U\n#EXTINF:-1," + name + "\n" + url + "\n";
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, body);
+        response.addHeader("Content-Disposition", "attachment; filename=\"webhtv.m3u\"");
+        response.addHeader("Cache-Control", "no-store");
+        SpiderDebug.log(TAG, "handoff %s title=%s", shortUrl(target), name);
+        return response;
     }
 
     /**

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>网播服务</title>
+<title>webhtv网页播放器</title>
 <link rel="stylesheet" href="/webplayer/assets/style.css">
 </head>
 <body>
@@ -60,6 +60,14 @@
                 </div>
             </div>
             <div id="playerTip" class="player-tip" hidden></div>
+            <div id="fallback" class="fallback" hidden>
+                <p id="fallbackText" class="fallback-text"></p>
+                <div class="fallback-actions">
+                    <button id="fbOpen" class="primary" type="button">用本机播放器打开</button>
+                    <button id="fbRetry" class="ghost" type="button">仍在网页里试</button>
+                </div>
+                <label class="fallback-remember"><input id="fbRemember" type="checkbox"> 以后自动交给本机播放器</label>
+            </div>
         </div>
         <div id="episodes" class="episodes"></div>
     </div>

@@ -1,4 +1,4 @@
-/* 网播服务前端：界面与播放器选型，解析/解密/请求头全部由手机端负责。 */
+/* webhtv网页播放器前端：界面与播放器选型，解析/解密/请求头全部由手机端负责。 */
 (function () {
     'use strict';
 
@@ -8,7 +8,7 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0
+        engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null
     };
 
     var el = {
@@ -45,7 +45,12 @@
         btnBack10: document.getElementById('btnBack10'),
         btnFwd10: document.getElementById('btnFwd10'),
         btnFull: document.getElementById('btnFull'),
-        btnOsd: document.getElementById('btnOsd')
+        btnOsd: document.getElementById('btnOsd'),
+        fallback: document.getElementById('fallback'),
+        fallbackText: document.getElementById('fallbackText'),
+        fbOpen: document.getElementById('fbOpen'),
+        fbRetry: document.getElementById('fbRetry'),
+        fbRemember: document.getElementById('fbRemember')
     };
 
     /* ---------------- 历史栈：浏览器返回键逐层退，不直接退出页面 ---------------- */
@@ -109,13 +114,22 @@
         return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(TOKEN);
     }
 
-    function api(params) {
-        var query = Object.keys(params).map(function (key) {
+    /** 把参数拼成查询串，空值跳过（用于 api、探测、m3u 一处规则）。 */
+    function qs(params) {
+        return Object.keys(params).map(function (key) {
             var value = params[key];
             if (value === undefined || value === null || value === '') return '';
             return encodeURIComponent(key) + '=' + encodeURIComponent(value);
         }).filter(Boolean).join('&');
-        var url = withToken(API + (query ? '?' + query : ''));
+    }
+
+    function api(params) {
+        return request(API, params);
+    }
+
+    function request(path, params) {
+        var query = qs(params);
+        var url = withToken(path + (query ? '?' + query : ''));
         log('api', query);
         return fetch(url, { credentials: 'same-origin' }).then(function (res) {
             if (res.status === 401) throw new Error('令牌无效，请在手机端重新复制链接');
@@ -566,12 +580,66 @@
         return 'auto';
     }
 
+    function sourceUrl(view) {
+        return view && view.drm && view.drm.key
+                ? cencUrl(view.target, view.headers, view.drm.key)
+                : streamUrl(view.target, view.headers);
+    }
+
+    var probeCache = {};
+
+    /**
+     * 起播前探测容器/编码：MKV、HEVC 交给浏览器基本是黑屏，
+     * 探测失败或超时一律按"可播"处理，绝不用探测结果去挡播放。
+     */
+    function probeTarget(target, headers) {
+        var key = (target || '') + '|' + JSON.stringify(headers || {});
+        if (probeCache[key]) return Promise.resolve(probeCache[key]);
+        var guess = { supported: true, container: 'unknown', codec: 'unknown', hint: '' };
+        var call = request('/webplayer/probe', { u: target, h: JSON.stringify(headers || {}) })
+                .then(function (data) {
+                    var info = {
+                        supported: data.supported !== false,
+                        container: data.container || 'unknown',
+                        codec: data.codec || 'unknown',
+                        hint: data.hint || ''
+                    };
+                    probeCache[key] = info;
+                    return info;
+                }).catch(function (e) {
+                    log('probe failed', e && e.message);
+                    return guess;
+                });
+        var timeout = new Promise(function (resolve) {
+            setTimeout(function () { resolve(guess); }, 2500);
+        });
+        return Promise.race([call, timeout]);
+    }
+
     function startVideo(view) {
-        var encrypted = !!(view.drm && view.drm.key);
-        var url = encrypted ? cencUrl(view.target, view.headers, view.drm.key) : streamUrl(view.target, view.headers);
-        if (encrypted) log('cenc', String(view.drm.key).substring(0, 12) + '…');
         destroyEngine();
         updateOsdProgress();
+        hideFallback();
+        state.fallbackView = view;
+        probeTarget(view.target, view.headers).then(function (info) {
+            state.lastProbe = info;
+            if (!info.supported && state.handoff === 'always') {
+                handoff(view);
+                showFallback(view, info);
+                return;
+            }
+            if (!info.supported) {
+                showFallback(view, info);
+                return;
+            }
+            playByEngine(view, sourceUrl(view));
+        });
+    }
+
+    function playByEngine(view, url) {
+        if (!view || !url) return;
+        if (view.drm && view.drm.key) log('cenc', String(view.drm.key).substring(0, 12) + '…');
+        hideFallback();
         var engine = pickEngine(view.target);
         log('engine', engine, view.target ? view.target.substring(0, 80) : '');
         if (engine === 'flv' && window.flvjs && window.flvjs.isSupported()) return playFlv(url);
@@ -594,7 +662,7 @@
                 hls.startLoad();
                 return;
             }
-            tip('HLS 播放失败（' + (data.details || data.type) + '），请换一条线路。');
+            failPlay('HLS 播放失败（' + (data.details || data.type) + '），请换一条线路。');
         });
         hls.loadSource(url);
         hls.attachMedia(el.video);
@@ -612,7 +680,7 @@
         player.load();
         player.on(window.flvjs.Events.ERROR, function (type, detail) {
             log('flv error', type, detail);
-            tip('FLV 播放失败（' + detail + '），可能是 H.265 编码，请换一条线路。');
+            failPlay('FLV 播放失败（' + detail + '），可能是 H.265 编码，请换一条线路。');
         });
         state.engine = player;
         playVideo();
@@ -626,7 +694,7 @@
         player.load();
         player.on(window.mpegts.Events.ERROR, function (type, detail) {
             log('mpegts error', type, detail);
-            tip('TS 流播放失败（' + detail + '），请换一条线路。');
+            failPlay('TS 流播放失败（' + detail + '），请换一条线路。');
         });
         state.engine = player;
         playVideo();
@@ -635,9 +703,52 @@
     function playNative(url) {
         el.video.src = url;
         el.video.onerror = function () {
-            tip('浏览器无法解码该视频（可能是 MKV/HEVC 编码），请在手机端播放。');
+            failPlay('浏览器无法解码该视频（可能是 MKV/HEVC 编码），可以交给本机播放器。');
         };
         playVideo();
+    }
+
+    function showFallback(view, info) {
+        el.player.hidden = false;
+        el.playerTip.hidden = true;
+        el.fallback.hidden = false;
+        el.video.style.display = 'none';
+        el.ctrl.hidden = true;
+        el.osd.hidden = true;
+        var detail = info && info.container && info.container !== 'unknown'
+                ? '（' + info.container + (info.codec && info.codec !== 'unknown' ? ' / ' + info.codec : '') + '）'
+                : '';
+        el.fallbackText.textContent = ((info && info.hint) || '浏览器可能无法解码这条线路') + detail;
+        el.fbRemember.checked = state.handoff === 'always';
+        state.fallbackView = view;
+    }
+
+    function hideFallback() {
+        el.fallback.hidden = true;
+        el.video.style.display = '';
+    }
+
+    /** 生成 m3u 交给系统默认播放器：地址里带令牌，播放器只需要会发 HTTP 请求。 */
+    function handoff(view) {
+        if (!view) return;
+        var params = { u: view.target, t: view.title || '' };
+        if (view.headers && Object.keys(view.headers).length) params.h = JSON.stringify(view.headers);
+        if (view.drm && view.drm.key) params.key = view.drm.key;
+        var href = withToken('/webplayer/playlist.m3u?' + qs(params));
+        var link = document.createElement('a');
+        link.href = href;
+        link.download = 'webhtv.m3u';
+        document.body.appendChild(link);
+        try { link.click(); } catch (e) { }
+        link.remove();
+        log('handoff', view.target ? view.target.substring(0, 80) : '');
+        showBanner('正在把播放列表交给本机播放器；没反应就再点一次，或手动打开下载的 webhtv.m3u', true);
+    }
+
+    /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
+    function failPlay(text) {
+        if (state.fallbackView && state.lastProbe && state.lastProbe.supported === false) showFallback(state.fallbackView, state.lastProbe);
+        else tip(text);
     }
 
     function playVideo() {
@@ -818,8 +929,22 @@
     el.stage.addEventListener('pointercancel', endPress);
     el.stage.addEventListener('pointerleave', endPress);
 
+    el.fbOpen.onclick = function () { handoff(state.fallbackView); };
+    el.fbRetry.onclick = function () {
+        var view = state.fallbackView;
+        if (!view) return;
+        hideFallback();
+        playByEngine(view, sourceUrl(view));
+    };
+    el.fbRemember.onchange = function () {
+        state.handoff = el.fbRemember.checked ? 'always' : 'ask';
+        localStorage.setItem('webplayer.handoff', state.handoff);
+        log('handoff mode', state.handoff);
+    };
+
     function closePlayer() {
         destroyEngine();
+        hideFallback();
         el.player.hidden = true;
         if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     }
@@ -971,6 +1096,7 @@
     });
 
     applyOsdMode();
+    state.handoff = localStorage.getItem('webplayer.handoff') === 'always' ? 'always' : 'ask';
     updatePlayButton();
     try { history.replaceState({ i: 0 }, ''); } catch (e) { }
 
