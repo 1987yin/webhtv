@@ -887,10 +887,11 @@ public class VodConfig extends BaseConfig {
             SpiderDebug.log("config-sites", "pq skip reason=empty-dir path=%s", dir.getAbsolutePath());
             return result;
         }
-        SpiderDebug.log("config-sites", "pq scan files=%s", String.valueOf(files.size()));
         // 本地 ./jars/XBPQ.jar 不存在时回退全局 spider（可为 http，由 parseJar 下载加载）；
         // 注意 XBPQ_JAR 已被 convert 成 http 地址，本地是否存在必须看真实文件路径。
-        String jar = !new File(CLAN_ROOT + "jars/XBPQ.jar").exists() && !TextUtils.isEmpty(globalSpider) ? globalSpider : XBPQ_JAR;
+        boolean localJar = new File(CLAN_ROOT + "jars/XBPQ.jar").exists();
+        String jar = !localJar && !TextUtils.isEmpty(globalSpider) ? globalSpider : XBPQ_JAR;
+        SpiderDebug.log("config-sites", "pq scan files=%s dir=%s localJar=%s jar=%s", String.valueOf(files.size()), dir.getAbsolutePath(), String.valueOf(localJar), jar);
         BaseLoader.get().parseJar(jar, true);
         for (File file : files) {
             try {
@@ -908,10 +909,16 @@ public class VodConfig extends BaseConfig {
                 meta.apply(site);
                 result.add(site);
             } catch (Throwable e) {
+                // 单个文件坏掉只丢它自己，不能像以前那样让整批 PQ 站点归零；异常原文与堆栈都留痕。
                 SpiderDebug.log("config-sites", "pq skip file=%s type=%s msg=%s", file.getName(), e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+                SpiderDebug.log("config-sites", e);
             }
         }
         SpiderDebug.log("config-sites", "pq built=%s", String.valueOf(result.size()));
+        if (result.isEmpty()) {
+            // 目录里明明有文件却一个都没产出：说明整批走了同一处跳过/异常，这条必须能查到。
+            SpiderDebug.log("config-sites", "pq zero files=%s dir=%s", String.valueOf(files.size()), dir.getAbsolutePath());
+        }
         return result;
     }
 

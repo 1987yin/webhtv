@@ -169,6 +169,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     /** 定制布局下本实例只是跳板：不建界面、不排任务、销毁时也不拆公共装载层。 */
     private boolean mBridgeOnly;
+    /** 转交目标页后最多等这么久再退出，兜住"目标页没起来/onStop 没回调"的极端情况。 */
+    private static final long BRIDGE_FINISH_FALLBACK_MS = 3000;
+    private final Runnable mBridgeFinish = () -> {
+        if (!isFinishing() && !isDestroyed()) finish();
+    };
     private final Runnable mDelayedPermissionRequest = () -> {
         if (!isFinishing() && !isDestroyed()) PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
     };
@@ -217,11 +222,20 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
             if (Setting.isHomeClassicLayout()) {
-                // 外部入口（搜索、打开视频、历史快捷方式等）仍可能直接落到本类，这里按设置转交。
-                Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
-                startActivity(intent);
-                finish();
+                // 外部入口（搜索、打开视频、历史快捷方式、桌面缓存的旧组件）仍可能直接落到本类，这里按设置转交。
+                // 不能在这里立刻 finish()：目标页还没入栈，任务栈会短暂变空，系统/桌面重新投递 LAUNCHER Intent，
+                // 表现为同一个实例反复 create → destroy（"切原生后退出就再也起不来"）。改成交出控制权后再退出：
+                // onStop（目标页已经覆盖本页）时 finish，3 秒兜底。父类 super.onCreate 已走过，不会 SuperNotCalledException。
+                mBridgeOnly = true;
+                try {
+                    startActivity(new Intent(getIntent()).setClass(this, HomeClassicActivity.class));
+                } catch (Throwable e) {
+                    // 目标页起不来（组件被禁用/未导出/清单缺失）时把原文留住，别让它表现成"界面没反应"。
+                    SpiderDebug.log("startup", "home bridge start failed type=%s msg=%s", e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+                }
                 overridePendingTransition(0, 0);
+                App.post(mBridgeFinish, BRIDGE_FINISH_FALLBACK_MS);
+                SpiderDebug.log("startup", "home bridge handoff layout=classic fallback=%sms", String.valueOf(BRIDGE_FINISH_FALLBACK_MS));
                 return;
             }
             // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
@@ -1788,6 +1802,16 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         }, 300);
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 跳板实例：目标首页已经把本页盖住（说明它真的进来了），这时候才退出，任务栈里始终有目标页。
+        if (mBridgeOnly && !isFinishing()) {
+            SpiderDebug.log("startup", "home bridge finish on stop");
+            finish();
+        }
+    }
+
     private void cancelPendingStartupTasks() {
         App.removeCallbacks(mDelayedInitConfig, mDelayedPermissionRequest, mDelayedDlnaStart);
     }
@@ -1797,6 +1821,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (mBridgeOnly) {
             // 跳板实例不持有任何首页资源：只放掉启动闸门，别动 VodConfig/BaseLoader/Server，
             // 否则会把真正在跑的 HomeClassicActivity 正在使用的 jar 装载一起清掉（XBPQ PQ 站点即因此全灭）。
+            App.post(mBridgeFinish, -1);
             PreviousProcessCrashRecovery.release(this);
             cancelPendingStartupTasks();
             super.onDestroy();
