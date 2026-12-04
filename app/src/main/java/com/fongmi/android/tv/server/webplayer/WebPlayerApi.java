@@ -63,6 +63,12 @@ public class WebPlayerApi implements Process {
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
         try {
+            // 开关关掉时整条路径都不服务：端口是全局共用的，不能为了关网播去停端口，
+            // 所以在入口处拦一道，外部浏览器看到的是明确的"未开启"提示而不是白屏。
+            if (!WebPlayerState.isEnabled()) {
+                SpiderDebug.log(TAG, "disabled: %s", url);
+                return disabled();
+            }
             // 静态资源不校验令牌：页面在带 k 的地址上打开后，浏览器若禁用 Cookie，
             // 至少前端脚本还能加载，接口与媒体流仍会 401 并给出明确提示。
             if (url.startsWith(ASSETS)) return asset(url.substring(ASSETS.length()));
@@ -97,6 +103,17 @@ public class WebPlayerApi implements Process {
         Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.UNAUTHORIZED,
                 "text/html; charset=utf-8",
                 "<meta charset=\"utf-8\"><p>网播服务：令牌无效或已过期。</p><p>请在手机端 更多 → 网播服务 里复制最新链接。</p>");
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /** 服务未开启时的提示页：用纯文本 HTML，不依赖任何静态资源，保证一定能显示出来。 */
+    private Response disabled() {
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN,
+                "text/html; charset=utf-8",
+                "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                        + "<body style=\"background:#0f1216;color:#e6e9ef;font:15px/1.6 -apple-system,system-ui,sans-serif;padding:24px\">"
+                        + "<p>网播服务未开启。</p><p>请在手机端 App 里打开 更多 → 网播服务，开启服务后再访问。</p></body>");
         response.addHeader("Cache-Control", "no-store");
         return response;
     }

@@ -28,6 +28,12 @@
     <string name="web_player_regen_done">權杖已更新，舊連結立即失效</string>
     <string name="web_player_no_server">本機服務尚未就緒，請先播放一次或開啟管理頁面，再回來查看。</string>
     <string name="web_player_copy_failed">複製失敗</string>
+    <string name="web_player_on">服務已開啟</string>
+    <string name="web_player_off">服務未開啟</string>
+    <string name="web_player_enable">開啟服務</string>
+    <string name="web_player_disable">停止服務</string>
+    <string name="web_player_keep_hint">開啟期間狀態列常駐一則通知，並保持網路喚醒，切到背景也不會中斷。</string>
+    <string name="web_player_off_hint">請先開啟服務，同一區域網路內的瀏覽器才能開啟這個連結。</string>
     <string name="config_download_start">開始下載接口…</string>
     <string name="config_download_success">接口已下載到 tvbox/api/%1$s/</string>
     <string name="config_download_failed">接口下載失敗：%1$s</string>

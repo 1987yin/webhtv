@@ -1,25 +1,37 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.fragment.app.FragmentActivity;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.server.webplayer.WebPlayerService;
+import com.fongmi.android.tv.server.webplayer.WebPlayerState;
 import com.fongmi.android.tv.server.webplayer.WebPlayerToken;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
-import androidx.appcompat.app.AlertDialog;
-import androidx.fragment.app.FragmentActivity;
-
 /**
- * 网播服务入口弹窗：给出可复制的带令牌链接，支持重新生成令牌。
+ * 网播服务面板：开关服务、展示并复制带令牌的链接、重新生成令牌。
  * <p>
- * 兜底：服务端口还没就绪（刚冷启动、用户直接点菜单）时，不弹坏地址，
- * 只提示先播放一次或打开管理页面；令牌生成失败时同样给出明确提示而不是空链接。
+ * 开启后挂前台服务保活（状态栏有常驻通知）；停止后 /webplayer 立刻拒绝访问，
+ * 但令牌保留，重新开启仍是同一个链接，除非用户手动「重新生成令牌」。
+ * <p>
+ * 兜底：端口/地址没就绪时不显示坏链接；任何一步失败都只提示，不抛到界面线程。
  */
 public final class WebPlayerDialog {
+
+    private static final String TAG = "webplayer";
 
     private WebPlayerDialog() {
     }
@@ -27,89 +39,145 @@ public final class WebPlayerDialog {
     public static void show(FragmentActivity activity) {
         if (activity == null || activity.isFinishing()) return;
         try {
-            String url = buildUrl();
-            if (TextUtils.isEmpty(url)) {
-                Notify.show(R.string.web_player_no_server);
-                return;
-            }
-            showDialog(activity, url);
+            new Panel(activity).show();
         } catch (Throwable e) {
-            SpiderDebug.log("webplayer", "dialog failed: %s", e.getMessage());
+            SpiderDebug.log(TAG, "dialog failed: %s", e.getMessage());
             Notify.show(R.string.web_player_no_server);
         }
     }
 
-    private static void showDialog(FragmentActivity activity, String url) {
-        String message = activity.getString(R.string.web_player_desc) + "\n\n" + url;
-        AlertDialog dialog = new MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.web_player_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.web_player_copy, (d, which) -> copy(url))
-                .setNeutralButton(R.string.web_player_regen, null)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            // 中性按钮走二次确认逻辑：重新生成后当前弹窗里的链接就失效了，
-            // 必须把新链接刷新出来，否则用户复制到的还是旧令牌。
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> regenerate(activity, dialog, message));
-        });
-        dialog.show();
-    }
+    private static final class Panel {
 
-    private static void regenerate(FragmentActivity activity, AlertDialog dialog, String oldMessage) {
-        try {
-            String token = WebPlayerToken.regenerate();
-            if (TextUtils.isEmpty(token)) {
-                Notify.show(R.string.web_player_no_server);
-                return;
-            }
-            String url = buildUrl(token);
+        private final FragmentActivity activity;
+        private final TextView status;
+        private final TextView link;
+        private final TextView hint;
+        private final Button toggle;
+        private AlertDialog dialog;
+
+        Panel(FragmentActivity activity) {
+            this.activity = activity;
+            status = new TextView(activity);
+            status.setTextSize(15);
+            status.setTypeface(Typeface.DEFAULT_BOLD);
+            link = new TextView(activity);
+            link.setTextSize(13);
+            link.setTextColor(Color.parseColor("#98A2B3"));
+            link.setPadding(0, dp(10), 0, dp(10));
+            link.setTextIsSelectable(true);
+            hint = new TextView(activity);
+            hint.setTextSize(12);
+            hint.setTextColor(Color.parseColor("#98A2B3"));
+            toggle = new Button(activity);
+            toggle.setAllCaps(false);
+            toggle.setOnClickListener(v -> toggleService());
+        }
+
+        void show() {
+            LinearLayout root = new LinearLayout(activity);
+            root.setOrientation(LinearLayout.VERTICAL);
+            int pad = dp(20);
+            root.setPadding(pad, dp(8), pad, 0);
+            root.addView(status);
+            root.addView(link);
+            root.addView(hint, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(buttonRow(), new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            dialog = new MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.web_player_title)
+                    .setView(root)
+                    .setNegativeButton(R.string.dialog_negative, null)
+                    .create();
+            dialog.show();
+            refresh();
+        }
+
+        private View buttonRow() {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            params.topMargin = dp(6);
+            row.addView(toggle, params);
+            Button copy = new Button(activity);
+            copy.setAllCaps(false);
+            copy.setText(R.string.web_player_copy);
+            copy.setOnClickListener(v -> copy());
+            row.addView(copy, params);
+            Button regen = new Button(activity);
+            regen.setAllCaps(false);
+            regen.setText(R.string.web_player_regen);
+            regen.setOnClickListener(v -> regenerate());
+            row.addView(regen, params);
+            return row;
+        }
+
+        private void refresh() {
+            boolean enabled = WebPlayerState.isEnabled();
+            String url = WebPlayerState.link();
+            status.setText(enabled ? R.string.web_player_on : R.string.web_player_off);
+            toggle.setText(enabled ? R.string.web_player_disable : R.string.web_player_enable);
             if (TextUtils.isEmpty(url)) {
-                Notify.show(R.string.web_player_no_server);
+                link.setText(R.string.web_player_no_server);
+                hint.setText(R.string.web_player_keep_hint);
                 return;
             }
-            if (dialog.isShowing() && dialog.getWindow() != null) {
-                // AlertDialog 一旦 show 就无法再改 message，这里退化为"关掉旧的、弹新的"，
-                // 保证用户看到的永远是当前有效的令牌。
-                dialog.dismiss();
+            link.setText(url);
+            hint.setText(enabled ? R.string.web_player_keep_hint : R.string.web_player_off_hint);
+        }
+
+        private void toggleService() {
+            try {
+                if (WebPlayerState.isEnabled()) {
+                    WebPlayerState.setEnabled(false);
+                    WebPlayerService.stop(activity);
+                } else {
+                    WebPlayerState.setEnabled(true);
+                    WebPlayerService.start(activity);
+                }
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "toggle failed: %s", e.getMessage());
             }
-            Notify.show(R.string.web_player_regen_done);
-            showDialog(activity, url);
-        } catch (Throwable e) {
-            SpiderDebug.log("webplayer", "regenerate failed: %s", e.getMessage());
-            Notify.show(R.string.web_player_no_server);
+            refresh();
         }
-    }
 
-    private static void copy(String url) {
-        try {
-            Util.copy(url);
-            Notify.show(R.string.web_player_copy_done);
-        } catch (Throwable e) {
-            SpiderDebug.log("webplayer", "copy failed: %s", e.getMessage());
-            Notify.show(R.string.web_player_copy_failed);
+        private void copy() {
+            try {
+                String url = WebPlayerState.link();
+                if (TextUtils.isEmpty(url)) {
+                    Notify.show(R.string.web_player_no_server);
+                    return;
+                }
+                Util.copy(url);
+                Notify.show(R.string.web_player_copy_done);
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "copy failed: %s", e.getMessage());
+                Notify.show(R.string.web_player_copy_failed);
+            }
         }
-    }
 
-    private static String buildUrl() {
-        return buildUrl(WebPlayerToken.get());
-    }
+        private void regenerate() {
+            try {
+                String token = WebPlayerToken.regenerate();
+                if (TextUtils.isEmpty(token)) {
+                    Notify.show(R.string.web_player_no_server);
+                    return;
+                }
+                Notify.show(R.string.web_player_regen_done);
+                refresh();
+                // 通知里显示的是旧链接，开着服务时重启一次让通知换成新地址。
+                if (WebPlayerState.isEnabled()) WebPlayerService.start(activity);
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "regenerate failed: %s", e.getMessage());
+                Notify.show(R.string.web_player_no_server);
+            }
+        }
 
-    /**
-     * 链接形如 http://192.168.1.5:9978/webplayer?k=<token>。
-     * 地址取自 Server，端口没就绪时 Server.getAddress 会同步等待一小会儿；
-     * 仍然拿不到有效端口就直接返回空串，由调用方提示，不拼出 : -1 的坏链接。
-     */
-    private static String buildUrl(String token) {
-        if (TextUtils.isEmpty(token)) return "";
-        try {
-            String base = Server.get().getAddress(false);
-            if (TextUtils.isEmpty(base) || base.contains(":-1") || base.contains("://:")) base = Server.get().getAddress(true);
-            if (TextUtils.isEmpty(base) || base.contains(":-1") || base.contains("://:")) return "";
-            return base.replaceAll("/+$", "") + com.fongmi.android.tv.server.webplayer.WebPlayerApi.PATH + "?k=" + token;
-        } catch (Throwable e) {
-            SpiderDebug.log("webplayer", "build url failed: %s", e.getMessage());
-            return "";
+        private int dp(int value) {
+            return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f);
         }
     }
 }
