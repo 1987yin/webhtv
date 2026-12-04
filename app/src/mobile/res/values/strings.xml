@@ -19,6 +19,15 @@
     <string name="menu_push_apk">Push APK</string>
     <string name="menu_push_play">Push playback</string>
     <string name="menu_download_config">Download Config</string>
+    <string name="menu_web_player">Web Player</string>
+    <string name="web_player_title">Web Player Service</string>
+    <string name="web_player_desc">Open this link in a browser on the same LAN. The token is required and stays in the link.</string>
+    <string name="web_player_copy">Copy link</string>
+    <string name="web_player_copy_done">Link copied</string>
+    <string name="web_player_regen">New token</string>
+    <string name="web_player_regen_done">Token regenerated, old links no longer work</string>
+    <string name="web_player_no_server">Local service is not ready yet. Start playback or the manage page once, then retry.</string>
+    <string name="web_player_copy_failed">Copy failed</string>
     <string name="config_download_start">Downloading config…</string>
     <string name="config_download_success">Config downloaded to tvbox/api/%1$s/</string>
     <string name="config_download_failed">Config download failed: %1$s</string>

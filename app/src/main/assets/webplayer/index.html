@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>网播服务</title>
+<link rel="stylesheet" href="/webplayer/assets/style.css">
+</head>
+<body>
+<div id="app">
+    <header class="bar">
+        <button id="btnHome" class="ghost" title="回到首页">首页</button>
+        <select id="siteSelect" title="切换站点"></select>
+        <form id="searchForm" class="search">
+            <input id="searchInput" type="search" placeholder="搜索影片…" autocomplete="off">
+            <button type="submit" class="ghost">搜索</button>
+        </form>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <main id="main">
+        <div id="cats" class="cats"></div>
+        <div id="grid" class="grid"></div>
+        <div id="pager" class="pager" hidden>
+            <button id="prevPage" class="ghost">上一页</button>
+            <span id="pageInfo"></span>
+            <button id="nextPage" class="ghost">下一页</button>
+        </div>
+        <div id="detail" class="detail" hidden></div>
+    </main>
+
+    <div id="player" class="player" hidden>
+        <div class="player-head">
+            <button id="btnBack" class="ghost">返回</button>
+            <span id="playerTitle" class="player-title"></span>
+        </div>
+        <video id="video" controls playsinline preload="none"></video>
+        <div id="playerTip" class="player-tip" hidden></div>
+        <div id="episodes" class="episodes"></div>
+    </div>
+
+    <div id="loading" class="loading" hidden>加载中…</div>
+</div>
+<script src="/webplayer/assets/hls.min.js"></script>
+<script src="/webplayer/assets/app.js"></script>
+</body>
+</html>

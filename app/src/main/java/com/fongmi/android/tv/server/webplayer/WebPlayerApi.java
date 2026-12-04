@@ -1,0 +1,377 @@
+package com.fongmi.android.tv.server.webplayer;
+
+import android.text.TextUtils;
+
+import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.impl.Process;
+import com.github.catvod.crawler.SpiderDebug;
+import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Asset;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import fi.iki.elonen.NanoHTTPD;
+import fi.iki.elonen.NanoHTTPD.IHTTPSession;
+import fi.iki.elonen.NanoHTTPD.Response;
+import okhttp3.HttpUrl;
+import okhttp3.Request;
+import okhttp3.ResponseBody;
+
+/**
+ * 网播服务：给局域网内的浏览器提供页面、数据接口和媒体流。
+ * <p>
+ * 三层结构：
+ * 1. 页面与静态资源：/webplayer、/webplayer/assets/*
+ * 2. 数据接口：/webplayer/api?ac=...，转发到本机 /vod/api（复用现有 T4 网关，不重复实现站点解析）
+ * 3. 媒体流：/webplayer/stream?u=<url>&h=<headers json>，带 Range 透传；
+ *    HLS 播放列表在这里重写所有 URI（含 EXT-X-KEY / EXT-X-MAP），保证 key 也走本机代理。
+ * 4. 加密源：/webplayer/cenc?u=&h=&key=，CENC clearkey 由服务端按样本解密（见 CencStreamer）。
+ * <p>
+ * 鉴权：页面首次访问必须带 ?k=<令牌>，校验通过后下发 HttpOnly Cookie（Path=/webplayer），
+ * 之后的页面资源、接口、媒体流都靠这枚 Cookie 自动携带——浏览器对 <video>/hls.js 的发包
+ * 没法自定义请求头，用 Cookie 是唯一可靠的方式。
+ * <p>
+ * 为什么不用 M3u8 的重写结果：那边固定拼 http://127.0.0.1:9978/m3u8，浏览器在别的机器上
+ * 访问不到 127.0.0.1，且端口不是 9978 时直接错。这里自己拼 /webplayer/stream，用相对路径，
+ * 主机与端口跟随浏览器当前访问地址。
+ */
+public class WebPlayerApi implements Process {
+
+    public static final String PATH = "/webplayer";
+    private static final String TAG = "webplayer";
+    private static final String COOKIE = "wp";
+    private static final String STREAM = PATH + "/stream";
+    private static final String CENC = PATH + "/cenc";
+    private static final String API = PATH + "/api";
+    private static final String ASSETS = PATH + "/assets/";
+    private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
+    private static final String MIME_M3U8 = "application/vnd.apple.mpegurl; charset=utf-8";
+
+    @Override
+    public boolean isRequest(IHTTPSession session, String url) {
+        return PATH.equals(url) || url.startsWith(PATH + "/");
+    }
+
+    @Override
+    public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        try {
+            // 静态资源不校验令牌：页面在带 k 的地址上打开后，浏览器若禁用 Cookie，
+            // 至少前端脚本还能加载，接口与媒体流仍会 401 并给出明确提示。
+            if (url.startsWith(ASSETS)) return asset(url.substring(ASSETS.length()));
+            String token = tokenOf(session);
+            if (!WebPlayerToken.check(token)) return unauthorized();
+            if (PATH.equals(url) || (PATH + "/").equals(url)) return page();
+            if (API.equals(url)) return api(session);
+            if (STREAM.equals(url)) return stream(session);
+            if (CENC.equals(url)) return cenc(session);
+            SpiderDebug.log(TAG, "not found: %s", url);
+            return Nano.error(Response.Status.NOT_FOUND, "Not found");
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "doResponse error url=%s: %s", url, e.getMessage());
+            return Nano.error(Response.Status.INTERNAL_ERROR, "Web player error");
+        }
+    }
+
+    /** 令牌来源：query 的 k，或上一轮下发的 Cookie。 */
+    private String tokenOf(IHTTPSession session) {
+        String value = session.getParms().get("k");
+        if (!TextUtils.isEmpty(value)) return value.trim();
+        String cookie = session.getHeaders().get("cookie");
+        if (TextUtils.isEmpty(cookie)) return "";
+        for (String part : cookie.split(";")) {
+            String[] pair = part.trim().split("=", 2);
+            if (pair.length == 2 && COOKIE.equals(pair[0])) return pair[1].trim();
+        }
+        return "";
+    }
+
+    private Response unauthorized() {
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.UNAUTHORIZED,
+                "text/html; charset=utf-8",
+                "<meta charset=\"utf-8\"><p>网播服务：令牌无效或已过期。</p><p>请在手机端 更多 → 网播服务 里复制最新链接。</p>");
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    private Response page() {
+        return serve("webplayer/index.html", "text/html; charset=utf-8", true);
+    }
+
+    /** 静态资源名只允许字母数字与 . - _ /，避免越权读到 assets 下别的文件。 */
+    private Response asset(String name) {
+        if (TextUtils.isEmpty(name) || !name.matches("[A-Za-z0-9._/-]+") || name.contains("..")) {
+            SpiderDebug.log(TAG, "asset rejected: %s", name);
+            return Nano.error(Response.Status.FORBIDDEN, "Forbidden");
+        }
+        return serve("webplayer/" + name, mimeOf(name), false);
+    }
+
+    private Response serve(String path, String mime, boolean withCookie) {
+        try {
+            InputStream input = Asset.open(path);
+            if (input == null) throw new IOException("asset missing: " + path);
+            Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, mime, input, -1);
+            response.addHeader("Cache-Control", "no-store");
+            if (withCookie) response.addHeader("Set-Cookie", COOKIE + "=" + WebPlayerToken.get() + "; Path=" + PATH + "; HttpOnly; SameSite=Lax");
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "serve %s failed: %s", path, e.getMessage());
+            return Nano.error(Response.Status.NOT_FOUND, "Not found");
+        }
+    }
+
+    private String mimeOf(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+        if (lower.endsWith(".js")) return "application/javascript; charset=utf-8";
+        if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        return "application/octet-stream";
+    }
+
+    /**
+     * 数据接口：原样转发到本机 /vod/api（去掉 k 参数，避免令牌进日志）。
+     * 走 loopback 而不是直接调 VodApi，是为了让两条链路完全隔离：
+     * 网关逻辑只有一份，网播这边不复制任何解析代码。
+     */
+    private Response api(IHTTPSession session) throws IOException {
+        int port = com.github.catvod.Proxy.getPort();
+        if (port <= 0) {
+            SpiderDebug.log(TAG, "api rejected: port not ready");
+            return json("{\"error\":\"本地服务端口未就绪\"}");
+        }
+        String query = cleanQuery(session.getQueryParameterString());
+        String target = "http://127.0.0.1:" + port + "/vod/api" + (TextUtils.isEmpty(query) ? "" : "?" + query);
+        long start = System.currentTimeMillis();
+        try (okhttp3.Response upstream = OkHttp.client(60000).newCall(new Request.Builder().url(target).get().build()).execute()) {
+            ResponseBody body = upstream.body();
+            String text = body == null ? "" : body.string();
+            String mime = upstream.header("Content-Type", "application/json; charset=utf-8");
+            SpiderDebug.log(TAG, "api %s -> %s in %sms bytes=%s", shortUrl(query), upstream.code(), System.currentTimeMillis() - start, text.length());
+            Response response = NanoHTTPD.newFixedLengthResponse(status(upstream.code()), mime, text);
+            response.addHeader("Cache-Control", "no-store");
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "api failed: %s", e.getMessage());
+            return json("{\"error\":\"站源接口不可用\"}");
+        }
+    }
+
+    private String cleanQuery(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        StringBuilder builder = new StringBuilder();
+        for (String part : raw.split("&")) {
+            if (part.isEmpty()) continue;
+            String name = part.contains("=") ? part.substring(0, part.indexOf('=')) : part;
+            if ("k".equals(name)) continue;
+            if (builder.length() > 0) builder.append('&');
+            builder.append(part);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * CENC 明文流：u=目标地址，h=请求头，key=站点给的 clearkey（{"keys":[...]} 或 32 位 hex）。
+     * Range 与源文件一致（CTR 加解密长度不变），所以浏览器可以正常拖动。
+     */
+    private Response cenc(IHTTPSession session) {
+        String target = session.getParms().get("u");
+        String headers = session.getParms().get("h");
+        String key = session.getParms().get("key");
+        if (!isHttp(target)) {
+            SpiderDebug.log(TAG, "cenc rejected: bad target");
+            return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
+        }
+        if (TextUtils.isEmpty(key)) {
+            SpiderDebug.log(TAG, "cenc rejected: missing key");
+            return Nano.error(Response.Status.BAD_REQUEST, "Missing key");
+        }
+        return CencStreamer.stream(target, headerMap(headers), key, session.getHeaders().get("range"));
+    }
+
+    /** 把 h 参数里的 JSON 头转成 Map，供索引构建复用（索引请求同样需要 UA/Referer）。 */
+    private Map<String, String> headerMap(String json) {
+        Map<String, String> headers = new java.util.HashMap<>();
+        if (TextUtils.isEmpty(json) || !json.trim().startsWith("{")) return headers;
+        try {
+            com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            for (String key : object.keySet()) {
+                if (object.get(key).isJsonPrimitive()) headers.put(key, object.get(key).getAsString());
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "header map failed: %s", e.getMessage());
+        }
+        return headers;
+    }
+
+    /**
+     * 媒体流：u=目标地址（百分号编码，Nano 已解码），h=请求头 JSON（同样已解码）。
+     * Range 原样透传；播放列表（#EXTM3U）会把内部所有 URI 改写回本端点，
+     * 因此分片、密钥、初始化段都继续走这里（key 也就自动带上了请求头）。
+     */
+    private Response stream(IHTTPSession session) throws IOException {
+        String target = session.getParms().get("u");
+        String headers = session.getParms().get("h");
+        if (!isHttp(target)) {
+            SpiderDebug.log(TAG, "stream rejected: bad target");
+            return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
+        }
+        Request.Builder builder = new Request.Builder().url(target);
+        applyHeaders(builder, headers);
+        String range = session.getHeaders().get("range");
+        if (!TextUtils.isEmpty(range)) builder.header("Range", range);
+        if (session.getMethod() == NanoHTTPD.Method.HEAD) builder.head();
+        okhttp3.Response upstream = null;
+        try {
+            upstream = OkHttp.client(60000).newCall(builder.build()).execute();
+            ResponseBody body = upstream.body();
+            if (body == null) {
+                upstream.close();
+                return Nano.error(Response.Status.INTERNAL_ERROR, "Upstream empty");
+            }
+            String mime = upstream.header("Content-Type", "application/octet-stream");
+            if (isPlaylist(target, mime)) return playlist(upstream, body, headers);
+            return passThrough(upstream, body, mime);
+        } catch (Throwable e) {
+            if (upstream != null) upstream.close();
+            SpiderDebug.log(TAG, "stream failed url=%s: %s", shortUrl(target), e.getMessage());
+            return Nano.error(Response.Status.INTERNAL_ERROR, "Stream failed");
+        }
+    }
+
+    private void applyHeaders(Request.Builder builder, String encoded) {
+        String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+        builder.header("User-Agent", ua);
+        String json = encoded;
+        if (TextUtils.isEmpty(json) || !json.trim().startsWith("{")) return;
+        try {
+            com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            for (String key : object.keySet()) {
+                if (!object.get(key).isJsonPrimitive()) continue;
+                String name = key.trim();
+                // Host/Content-Length 由 OkHttp 自己管理，手改会直接抛异常。
+                if (name.isEmpty() || "host".equalsIgnoreCase(name) || "content-length".equalsIgnoreCase(name)) continue;
+                builder.header(name, object.get(key).getAsString());
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "headers parse failed: %s", e.getMessage());
+        }
+    }
+
+    private Response playlist(okhttp3.Response upstream, ResponseBody body, String headers) throws IOException {
+        try (upstream; body) {
+            if (!upstream.isSuccessful()) return Nano.error(status(upstream.code()), "Playlist HTTP " + upstream.code());
+            String text = body.string();
+            if (!text.trim().startsWith("#EXTM3U")) return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
+            HttpUrl base = upstream.request().url();
+            String rewritten = rewrite(base, text, headers);
+            SpiderDebug.log(TAG, "playlist bytes=%s->%s base=%s", text.length(), rewritten.length(), shortUrl(base.toString()));
+            Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, rewritten);
+            response.addHeader("Cache-Control", "no-store");
+            return response;
+        }
+    }
+
+    private String rewrite(HttpUrl base, String text, String headers) {
+        String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        StringBuilder out = new StringBuilder(text.length() + 1024);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                line = link(base, trimmed, headers);
+            } else if (trimmed.startsWith("#") && trimmed.contains("URI=\"")) {
+                line = rewriteUriAttributes(base, line, headers);
+            }
+            out.append(line);
+            if (i + 1 < lines.length) out.append('\n');
+        }
+        return out.toString();
+    }
+
+    private String rewriteUriAttributes(HttpUrl base, String line, String headers) {
+        Matcher matcher = URI_ATTR.matcher(line);
+        StringBuffer out = new StringBuffer();
+        while (matcher.find()) {
+            String replacement = "URI=\"" + link(base, matcher.group(1), headers) + "\"";
+            matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    /** 相对路径按播放列表自身地址解析，再编码进本端点的 u 参数。 */
+    private String link(HttpUrl base, String value, String headers) {
+        HttpUrl resolved = base.resolve(value);
+        String absolute = resolved == null ? value : resolved.toString();
+        StringBuilder builder = new StringBuilder(STREAM).append("?u=").append(encode(absolute));
+        if (!TextUtils.isEmpty(headers)) builder.append("&h=").append(encode(headers));
+        return builder.toString();
+    }
+
+    private Response passThrough(okhttp3.Response upstream, ResponseBody body, String mime) {
+        long length = body.contentLength();
+        InputStream input = new FilterInputStream(body.byteStream()) {
+            @Override
+            public void close() throws IOException {
+                try {
+                    super.close();
+                } finally {
+                    upstream.close();
+                }
+            }
+        };
+        Response response = length >= 0
+                ? NanoHTTPD.newFixedLengthResponse(status(upstream.code()), mime, input, length)
+                : NanoHTTPD.newChunkedResponse(status(upstream.code()), mime, input);
+        copy(upstream, response, "Accept-Ranges");
+        copy(upstream, response, "Content-Range");
+        return response;
+    }
+
+    private void copy(okhttp3.Response upstream, Response response, String name) {
+        String value = upstream.header(name);
+        if (!TextUtils.isEmpty(value)) response.addHeader(name, value);
+    }
+
+    private Response json(String text) {
+        return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", text);
+    }
+
+    private Response.Status status(int code) {
+        Response.Status status = Response.Status.lookup(code);
+        return status == null ? Response.Status.INTERNAL_ERROR : status;
+    }
+
+    private boolean isPlaylist(String url, String mime) {
+        String lower = (mime == null ? "" : mime).toLowerCase(Locale.US);
+        if (lower.contains("mpegurl") || lower.contains("m3u8")) return true;
+        String path = url.toLowerCase(Locale.US);
+        int query = path.indexOf('?');
+        if (query >= 0) path = path.substring(0, query);
+        return path.endsWith(".m3u8") || path.endsWith(".m3u");
+    }
+
+    private boolean isHttp(String url) {
+        return !TextUtils.isEmpty(url) && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
+    private String encode(String value) {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private String shortUrl(String url) {
+        if (TextUtils.isEmpty(url)) return "";
+        return url.length() <= 120 ? url : url.substring(0, 120) + "...";
+    }
+}
