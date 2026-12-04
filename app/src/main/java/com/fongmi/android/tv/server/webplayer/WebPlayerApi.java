@@ -258,8 +258,24 @@ public class WebPlayerApi implements Process {
                 return Nano.error(Response.Status.INTERNAL_ERROR, "Upstream empty");
             }
             String mime = upstream.header("Content-Type", "application/octet-stream");
-            if (isPlaylist(target, mime)) return playlist(upstream, body, headers);
-            return passThrough(upstream, body, mime);
+            // 按内容而不是 URL 判断播放列表：有些源是 /84001?auth_key=...&.m3u8 这种
+            // 不带 .m3u8 后缀的地址，Content-Type 也常常是 octet-stream，
+            // 只有读头部看 #EXTM3U 才靠得住。
+            java.io.BufferedInputStream input = new java.io.BufferedInputStream(body.byteStream(), 16384);
+            byte[] head = new byte[64];
+            int read = 0;
+            while (read < head.length) {
+                int n = input.read(head, read, head.length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            if (isPlaylistHead(head, read)) {
+                return playlist(upstream, readAll(head, read, input), headers);
+            }
+            java.io.InputStream stream = read > 0
+                    ? new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(head, 0, read), input)
+                    : input;
+            return passThrough(upstream, stream, mime);
         } catch (Throwable e) {
             if (upstream != null) upstream.close();
             SpiderDebug.log(TAG, "stream failed url=%s: %s", shortUrl(target), e.getMessage());
@@ -286,13 +302,13 @@ public class WebPlayerApi implements Process {
         }
     }
 
-    private Response playlist(okhttp3.Response upstream, ResponseBody body, String headers) throws IOException {
-        try (upstream; body) {
+    private Response playlist(okhttp3.Response upstream, String text, String headers) throws IOException {
+        try (upstream) {
             if (!upstream.isSuccessful()) return Nano.error(status(upstream.code()), "Playlist HTTP " + upstream.code());
-            String text = body.string();
-            if (!text.trim().startsWith("#EXTM3U")) return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
+            String head = text.startsWith("\uFEFF") ? text.substring(1) : text;
+            if (!head.trim().startsWith("#EXTM3U")) return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
             HttpUrl base = upstream.request().url();
-            String rewritten = rewrite(base, text, headers);
+            String rewritten = rewrite(base, head, headers);
             SpiderDebug.log(TAG, "playlist bytes=%s->%s base=%s", text.length(), rewritten.length(), shortUrl(base.toString()));
             Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, rewritten);
             response.addHeader("Cache-Control", "no-store");
@@ -337,9 +353,9 @@ public class WebPlayerApi implements Process {
         return builder.toString();
     }
 
-    private Response passThrough(okhttp3.Response upstream, ResponseBody body, String mime) {
-        long length = body.contentLength();
-        InputStream input = new FilterInputStream(body.byteStream()) {
+    private Response passThrough(okhttp3.Response upstream, InputStream body, String mime) {
+        long length = lengthOf(upstream);
+        InputStream input = new FilterInputStream(body) {
             @Override
             public void close() throws IOException {
                 try {
@@ -371,13 +387,30 @@ public class WebPlayerApi implements Process {
         return status == null ? Response.Status.INTERNAL_ERROR : status;
     }
 
-    private boolean isPlaylist(String url, String mime) {
-        String lower = (mime == null ? "" : mime).toLowerCase(Locale.US);
-        if (lower.contains("mpegurl") || lower.contains("m3u8")) return true;
-        String path = url.toLowerCase(Locale.US);
-        int query = path.indexOf('?');
-        if (query >= 0) path = path.substring(0, query);
-        return path.endsWith(".m3u8") || path.endsWith(".m3u");
+    /** 头部是否 #EXTM3U：容忍 BOM / 空白，前 64 字节足够判断。 */
+    private boolean isPlaylistHead(byte[] head, int length) {
+        String text = new String(head, 0, length, StandardCharsets.UTF_8).trim();
+        return text.startsWith("#EXTM3U") || text.startsWith("\uFEFF#EXTM3U");
+    }
+
+    private String readAll(byte[] head, int length, InputStream input) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(head, 0, length);
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = input.read(buffer)) != -1) {
+            if (n > 0) out.write(buffer, 0, n);
+        }
+        return out.toString("UTF-8");
+    }
+
+    /** 原始长度：OkHttp 解压后 contentLength 可能是 -1，交给 Nano 走 chunked。 */
+    private long lengthOf(okhttp3.Response upstream) {
+        ResponseBody body = upstream.body();
+        if (body == null) return -1;
+        String encoding = upstream.header("Content-Encoding");
+        if (encoding != null && !encoding.equalsIgnoreCase("identity")) return -1;
+        return body.contentLength();
     }
 
     private boolean isHttp(String url) {

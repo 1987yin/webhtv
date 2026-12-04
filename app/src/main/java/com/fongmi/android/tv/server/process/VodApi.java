@@ -13,6 +13,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Rule;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.bean.Value;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.server.impl.Process;
@@ -303,7 +304,10 @@ public class VodApi implements Process {
         for (int i = 0; i < originals.size(); i++) {
             JsonObject item = out.getAsJsonArray("list").get(i).getAsJsonObject();
             for (String name : new String[]{"type_id", "vod_tag"}) {
-                if (originals.get(i).has(name) && originals.get(i).get(name).isJsonPrimitive()) item.add(name, originals.get(i).get(name));
+                JsonElement value = originals.get(i).get(name);
+                // 原样补回爬虫自己带的字段，但空值不覆盖已从 Vod bean 归一化出来的值
+                // （例如只有 cate 的目录卡，bean 已补成 vod_tag=folder）。
+                if (value != null && value.isJsonPrimitive() && !value.getAsString().trim().isEmpty()) item.add(name, value);
             }
         }
         if (raw.has("filters") && raw.get("filters").isJsonObject()) out.add("filters", raw.get("filters").deepCopy());
@@ -473,6 +477,11 @@ public class VodApi implements Process {
         prop(item, "vod_content", vod.getContent());
         prop(item, "vod_play_from", playFrom(vod));
         prop(item, "vod_play_url", playUrl(vod));
+        // vod_tag 是苹果CMS 的公开字段：目录卡（二级分类入口）标 "folder"，
+        // 网页端据此把点击当成"进入下级目录"而不是"打开详情"，否则会拿目录 id 去请求详情。
+        String tag = vod.getTag();
+        if (TextUtils.isEmpty(tag) && vod.getCate() != null) tag = "folder";
+        prop(item, "vod_tag", tag);
         String action = vod.getAction();
         if (!TextUtils.isEmpty(action)) prop(item, "action", action);
         return item;
@@ -536,6 +545,8 @@ public class VodApi implements Process {
         config.addProperty("spider", "");
         config.addProperty("wallpaper", "");
         config.addProperty("warningText", WARNING);
+        // 网页端卡片标题的行数跟随 App「设置 → 标题行数」，默认不限行数（自然换行）。
+        config.addProperty("titleLines", titleLines());
         JsonArray array = new JsonArray();
         if (sites != null) {
             for (Site site : sites) {
@@ -548,6 +559,15 @@ public class VodApi implements Process {
                 item.addProperty("searchable", site.isSearchable() ? 1 : 0);
                 item.addProperty("quickSearch", site.isQuickSearch() ? 1 : 0);
                 item.addProperty("filterable", 1);
+                // 站点自己的展示样式（rect 横图 / oval 圆图 / list 文字列表 + 宽高比），
+                // 网页端据此决定卡片是横图还是竖图、标题是否换行，跟 App 保持一致。
+                Style style = site.getStyle(null);
+                if (style != null) {
+                    JsonObject styleJson = new JsonObject();
+                    styleJson.addProperty("type", style.getType());
+                    styleJson.addProperty("ratio", style.getRatio());
+                    item.add("style", styleJson);
+                }
                 array.add(item);
             }
         }
@@ -556,6 +576,19 @@ public class VodApi implements Process {
         config.add("rules", rules == null ? new JsonArray() : GSON.toJsonTree(rules));
         config.add("lives", new JsonArray());
         return config;
+    }
+
+    /**
+     * App 的标题行数上限：0/1 = 单行，2、3 = 固定行数，极大值 = 不限。
+     * 网关在无 Android 环境（例如构建期自检）下取不到偏好，此时退回"不限"，
+     * 网页端按自然换行显示，不会因为异常而整份配置失败。
+     */
+    private static int titleLines() {
+        try {
+            return com.fongmi.android.tv.setting.Setting.resolveTitleMaxLines();
+        } catch (Throwable e) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     /** 筛选参数：base64 {@code ext} → JSON {@code extend} → 显式字段，后者覆盖前者。 */

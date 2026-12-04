@@ -35,14 +35,40 @@
             <button id="btnBack" class="ghost">返回</button>
             <span id="playerTitle" class="player-title"></span>
         </div>
-        <video id="video" controls playsinline preload="none"></video>
-        <div id="playerTip" class="player-tip" hidden></div>
+        <div id="stage" class="stage">
+            <video id="video" playsinline webkit-playsinline preload="none"></video>
+            <div id="osd" class="osd">
+                <div class="osd-left"><span id="osdRes" class="osd-res"></span></div>
+                <div class="osd-right">
+                    <span id="osdClock" class="osd-clock"></span>
+                    <span id="osdProgress" class="osd-progress"></span>
+                </div>
+            </div>
+            <div id="ctrl" class="ctrl">
+                <div class="seek-row">
+                    <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="进度">
+                    <span id="timeLabel" class="time-label">0:00 / 0:00</span>
+                </div>
+                <div class="ctrl-row">
+                    <button id="btnPrev" class="ghost" type="button">上一集</button>
+                    <button id="btnBack10" class="ghost" type="button">−10s</button>
+                    <button id="btnPlay" class="primary" type="button">播放</button>
+                    <button id="btnFwd10" class="ghost" type="button">+10s</button>
+                    <button id="btnNext" class="ghost" type="button">下一集</button>
+                    <button id="btnFull" class="ghost" type="button">全屏</button>
+                    <button id="btnOsd" class="ghost" type="button">屏显常驻</button>
+                </div>
+            </div>
+            <div id="playerTip" class="player-tip" hidden></div>
+        </div>
         <div id="episodes" class="episodes"></div>
     </div>
 
     <div id="loading" class="loading" hidden>加载中…</div>
 </div>
 <script src="/webplayer/assets/hls.min.js"></script>
+<script src="/webplayer/assets/flv.min.js"></script>
+<script src="/webplayer/assets/mpegts.js"></script>
 <script src="/webplayer/assets/app.js"></script>
 </body>
 </html>
