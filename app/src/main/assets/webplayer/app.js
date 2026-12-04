@@ -735,13 +735,14 @@
         if (view.headers && Object.keys(view.headers).length) params.h = JSON.stringify(view.headers);
         if (view.drm && view.drm.key) params.key = view.drm.key;
         var href = withToken('/webplayer/playlist.m3u?' + qs(params));
-        var link = document.createElement('a');
-        link.href = href;
-        link.download = 'webhtv.m3u';
-        document.body.appendChild(link);
-        try { link.click(); } catch (e) { }
-        link.remove();
         log('handoff', view.target ? view.target.substring(0, 80) : '');
+        // 服务端带 Content-Disposition: attachment，跳转只会触发下载、不会离开当前页；
+        // 比隐藏 <a> 点击更不容易被浏览器拦截。
+        try {
+            location.href = href;
+        } catch (e) {
+            log('handoff jump failed', e && e.message);
+        }
         showBanner('正在把播放列表交给本机播放器；没反应就再点一次，或手动打开下载的 webhtv.m3u', true);
     }
 
