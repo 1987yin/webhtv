@@ -57,6 +57,8 @@
         btnOsd: document.getElementById('btnOsd'),
         fallback: document.getElementById('fallback'),
         fallbackText: document.getElementById('fallbackText'),
+        fallbackUrl: document.getElementById('fallbackUrl'),
+        fbCopy: document.getElementById('fbCopy'),
         fbOpen: document.getElementById('fbOpen'),
         fbRetry: document.getElementById('fbRetry'),
         fbRemember: document.getElementById('fbRemember')
@@ -481,7 +483,13 @@
                 return;
             }
             if (Number(data.parse) === 1 && !looksLikeMedia(target)) {
-                tip('该线路需要站点解析（嗅探），网页端暂不支持；请换一条直链线路。');
+                var sniffView = { view: 'play', item: item, group: group, index: index, ep: ep,
+                    target: target, headers: data.header || {}, drm: data.drm || null, title: ep.name || '' };
+                state.fallbackView = sniffView;
+                showFallback(sniffView, {
+                    hint: '该线路需要站点解析（嗅探），网页端只能取到站源给的原始地址；下面是实际地址，可复制到支持嗅探的播放器。',
+                    noHandoff: true
+                });
                 return;
             }
             var view = {
@@ -833,6 +841,29 @@
         hideCtrl();
     }
 
+    /** 起播看门狗：flv/mpegts/hls 卡住时不会抛 error，只能靠"有没有真的走时间"判断。 */
+    function armWatchdog() {
+        clearWatchdog();
+        state.watchdog = setTimeout(function () {
+            if (!state.engineStarted) {
+                log('watchdog fire', state.lastProbe ? state.lastProbe.container : '');
+                failPlay('播放超时：流没有返回可用画面（可能是编码不兼容、CORS 或线路失效）。');
+            }
+        }, 15000);
+    }
+
+    function clearWatchdog() {
+        if (state.watchdog) {
+            clearTimeout(state.watchdog);
+            state.watchdog = null;
+        }
+    }
+
+    function markStarted() {
+        state.engineStarted = true;
+        clearWatchdog();
+    }
+
     function pickEngine(url) {
         var lower = (url || '').toLowerCase();
         if (lower.indexOf('.flv') >= 0) return 'flv';
@@ -854,6 +885,9 @@
         if (view.drm && view.drm.key) return cencUrl(view.target, view.headers, view.drm.key);
         var headers = view.headers || {};
         var engine = pickEngine(view.target);
+        // flv.js 用 fetch/XHR 拉流，代理反而容易卡在 chunked 上；FLV 一律先直链，
+        // 直链失败再退回代理（在 failPlay 里做，不在这里预判）。
+        if (engine === 'flv') return view.target;
         var needProxy = Object.keys(headers).length > 0
                 || engine === 'hls' || engine === 'mpegts' || engine === 'auto';
         return needProxy ? streamUrl(view.target, view.headers) : view.target;
@@ -896,6 +930,7 @@
         hideFallback();
         state.fallbackView = view;
         state.directTried = false;
+        state.proxyTried = false;
         probeTarget(view.target, view.headers).then(function (info) {
             state.lastProbe = info;
             if (!info.supported && state.handoff === 'always') {
@@ -915,6 +950,8 @@
         if (!view || !url) return;
         if (view.drm && view.drm.key) log('cenc', String(view.drm.key).substring(0, 12) + '…');
         hideFallback();
+        state.engineStarted = false;
+        armWatchdog();
         var engine = pickEngine(view.target);
         // 直播地址常常没有扩展名（rtp/ts、无后缀 flv），按探测到的容器纠正引擎。
         var container = state.lastProbe && state.lastProbe.container;
@@ -934,10 +971,13 @@
 
     function playHls(url) {
         var hls = new window.Hls({ enableWorker: true, maxBufferLength: 30 });
+        var retry = 0;
         hls.on(window.Hls.Events.ERROR, function (event, data) {
             if (!data || !data.fatal) return;
-            log('hls error', data.type, data.details);
-            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+            log('hls error', data.type, data.details, 'retry=' + retry);
+            // 网络错误只重试一次：无限 startLoad 会一直黑屏，用户永远等不到失败提示。
+            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && retry < 1) {
+                retry++;
                 hls.startLoad();
                 return;
             }
@@ -948,6 +988,7 @@
         hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
             playVideo();
         });
+        hls.on(window.Hls.Events.FRAG_LOADED, function () { retry = 0; markStarted(); });
         state.engine = hls;
     }
 
@@ -1011,6 +1052,14 @@
                 ? '（' + info.container + (info.codec && info.codec !== 'unknown' ? ' / ' + info.codec : '') + '）'
                 : '';
         el.fallbackText.textContent = ((info && info.hint) || '浏览器可能无法解码这条线路') + detail;
+        var real = view && view.target ? view.target : '';
+        el.fallbackUrl.hidden = !real;
+        el.fallbackUrl.textContent = real;
+        el.fbCopy.hidden = !real;
+        // 探测出的地址是网页（需要站点嗅探）时，交给本机播放器没有意义，只保留复制。
+        var noHandoff = !!(info && info.noHandoff);
+        el.fbOpen.hidden = noHandoff;
+        el.fallbackUrl.dataset.url = real;
         el.fbRemember.checked = state.handoff === 'always';
         state.fallbackView = view;
     }
@@ -1051,6 +1100,16 @@
             destroyEngine();
             showBanner('代理播放失败，改用原始地址重试…');
             playByEngine(view, view.target);
+            return;
+        }
+        // FLV 现在默认走直链：直链被 CORS/防盗链挡住时，用代理再试一次。
+        if (view && pickEngine(view.target) === 'flv' && !proxied && !state.proxyTried
+                && Object.keys(view.headers || {}).length > 0) {
+            state.proxyTried = true;
+            log('flv direct failed, retry proxy');
+            destroyEngine();
+            showBanner('直链播放失败，改用代理重试…');
+            playByEngine(view, streamUrl(view.target, view.headers));
             return;
         }
         // 浏览器放不出来就进兜底面板：面板上有「用本机播放器打开」「仍在网页里试」和自动交接勾选。
@@ -1126,7 +1185,11 @@
         el.osdRes.textContent = width && height ? width + '×' + height : '';
     }
 
-    el.video.addEventListener('timeupdate', updateOsdProgress);
+    el.video.addEventListener('timeupdate', function () {
+        if (el.video.currentTime > 0.2) markStarted();
+        updateOsdProgress();
+    });
+    el.video.addEventListener('playing', markStarted);
     el.video.addEventListener('loadedmetadata', function () {
         updateOsdProgress();
         updateResolution();
@@ -1404,6 +1467,25 @@
     });
 
     el.fbOpen.onclick = function () { handoff(state.fallbackView); };
+    el.fbCopy.onclick = function () {
+        var text = (el.fallbackUrl.dataset.url || '').trim();
+        if (!text) return;
+        var done = function () { showBanner('已复制线路地址'); };
+        var fail = function () {
+            try {
+                el.fallbackUrl.focus();
+                var range = document.createRange();
+                range.selectNodeContents(el.fallbackUrl);
+                var sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                document.execCommand('copy');
+                done();
+            } catch (e) { tip('复制失败，请长按上面的地址手动复制'); }
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fail);
+        else fail();
+    };
     el.fbRetry.onclick = function () {
         var view = state.fallbackView;
         if (!view) return;

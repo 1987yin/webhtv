@@ -403,9 +403,12 @@ public class WebPlayerApi implements Process {
                         // 不去剥掉它，标记成网页频道交给前端直接打开（不按媒体流处理）。
                         boolean web = urls.get(0).startsWith("webview://");
                         if (!web && urls.get(0).startsWith("file://")) continue;
+                        // TVBox 的线路写法是「地址$线路名」，$ 后面的名字只是给人看的，
+                        // App 自己播放时也是 split("$")[0]，网页端同样只取地址部分。
+                        String play = web ? urls.get(0) : urls.get(0).split("\\$")[0];
                         com.google.gson.JsonObject c = new com.google.gson.JsonObject();
                         c.addProperty("name", channel.getName());
-                        c.addProperty("url", urls.get(0));
+                        c.addProperty("url", play);
                         if (web) c.addProperty("web", true);
                         if (!TextUtils.isEmpty(channel.getUa())) c.addProperty("ua", channel.getUa());
                         if (!TextUtils.isEmpty(channel.getReferer())) c.addProperty("referer", channel.getReferer());
@@ -608,8 +611,13 @@ public class WebPlayerApi implements Process {
         String headers = session.getParms().get("h");
         String key = session.getParms().get("key");
         String title = session.getParms().get("t");
-        if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
         String host = session.getHeaders().get("host");
+        // 本地文件线路给的是 /webplayer/file 这种站内相对地址，外部播放器解析不了，
+        // 必须先补成 http://<手机地址>/... 的绝对地址，否则下载到的 m3u 打开就是空白。
+        if (!TextUtils.isEmpty(target) && target.startsWith("/") && !TextUtils.isEmpty(host)) {
+            target = "http://" + host + target;
+        }
+        if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
         String name = TextUtils.isEmpty(title) ? "webhtv" : title.replace('\r', ' ').replace('\n', ' ').trim();
         Map<String, String> map = headerMap(headers);
         String ua = headerOf(map, "user-agent");
