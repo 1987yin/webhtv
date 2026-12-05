@@ -88,8 +88,8 @@ select, input {
 
 select:focus, input:focus { border-color: var(--accent-on); }
 
-.search { display: flex; gap: 8px; flex: 1; min-width: 220px; }
-.search input { flex: 1; }
+.search { display: flex; gap: 8px; flex: 0 1 260px; min-width: 150px; }
+.search input { flex: 1; min-width: 0; }
 
 .ghost {
     background: transparent;
@@ -164,6 +164,8 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .grid.portrait .card img { width: 100%; aspect-ratio: var(--ratio, 0.75); object-fit: cover; }
 .grid.land { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .grid.land .card img { width: 100%; aspect-ratio: var(--ratio, 1.33); object-fit: cover; }
+/* 历史/收藏/搜索等非站点列表也统一按卡片比例缩放，避免原图尺寸把卡片撑变形 */
+.grid:not(.list) .card img { width: 100%; aspect-ratio: var(--ratio, 0.75); object-fit: cover; }
 
 .grid.list { display: flex; flex-direction: column; gap: 10px; }
 
@@ -341,7 +343,6 @@ select:focus, input:focus { border-color: var(--accent-on); }
     font-size: 13px;
 }
 
-.search-filters { display: flex; gap: 8px; padding: 6px 12px 2px; flex-wrap: wrap; }
 .episode-sheet { position: absolute; right: 12px; bottom: 74px; z-index: 31; width: min(92%, 560px); max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 12px; background: rgba(10,14,22,.95); border: 1px solid rgba(255,255,255,.14); }
 .episode-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #dbe3ef; }
 .episode-sheet-list { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -350,6 +351,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .settings-title { margin: 14px 0 6px; color: #9fb3c8; font-size: 12px; }
 .settings-list { display: flex; flex-direction: column; gap: 6px; }
 .settings-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.settings-select { min-width: 180px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: #131820; color: #dbe3ef; }
 .settings-item button { padding: 3px 8px; }
 .card { position: relative; }
 .card-name { margin: 8px 0 0; font-size: 13px; color: #dbe3ef; }

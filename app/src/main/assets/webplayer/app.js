@@ -8,12 +8,12 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, liveCtx: null, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
+        engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false, pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
         rotateDeg: 0,
-        searchScope: 'all'
+        searchScope: 'current'
     };
     var SETTINGS_KEY = 'webplayer.settings';
     var settings = null;
@@ -26,7 +26,6 @@
         btnHistory: document.getElementById('btnHistory'),
         btnFavorites: document.getElementById('btnFavorites'),
         btnSettings: document.getElementById('btnSettings'),
-        searchFilters: document.getElementById('searchFilters'),
         settingsBox: document.getElementById('settingsBox'),
         sitePick: document.getElementById('sitePick'),
         siteBtn: document.getElementById('siteBtn'),
@@ -138,6 +137,8 @@
             closePlayer();
             renderSmb(view);
         } else if (view.view === 'library') {
+            // 从播放页返回时重新读本地库，历史里刚写入的进度才会显示出来。
+            view.items = libraryItems(view.kind);
             renderLibrary(view);
         }
     }
@@ -146,7 +147,7 @@
 
     function defaultSettings() {
         return {
-            autoFullscreen: true,
+            autoFullscreen: true, searchScope: 'current',
             osd: { res: true, time: true, progress: true },
             playOrder: ['play', 'episodes', 'prev', 'next', 'speed', 'full', 'link', 'rotate'],
             playHidden: [],
@@ -240,6 +241,7 @@
         document.getElementById('setOsdRes').checked = !!settings.osd.res;
         document.getElementById('setOsdTime').checked = !!settings.osd.time;
         document.getElementById('setOsdProgress').checked = !!settings.osd.progress;
+        fillSearchScopes();
         var playLabels = { play: '播放/暂停', episodes: '选集', prev: '上一集', next: '下一集', speed: '倍速', full: '全屏', link: '链接', rotate: '旋转' };
         var homeLabels = { home: '首页', live: '直播', file: '本地', smb: 'SMB', history: '历史', favorites: '收藏', site: '站点' };
         var rebuild = function () {
@@ -261,21 +263,53 @@
         if (callback) callback();
     }
 
-    function itemRecord(item) {
+    function itemRecord(item, extra) {
         if (!item || !item.vod_id) return null;
-        return {
+        var record = {
             vod_id: item.vod_id, vod_name: item.vod_name || '', vod_pic: item.vod_pic || '',
             vod_remarks: item.vod_remarks || '', type_name: item.type_name || '', __site: item.__site || state.site,
-            time: Date.now()
+            time: Date.now(), position: 0, duration: 0, groupFlag: '', epIndex: 0, epName: ''
         };
+        if (extra) for (var k in extra) if (extra[k] !== undefined && extra[k] !== null) record[k] = extra[k];
+        return record;
     }
 
-    function rememberHistory(item) {
-        var record = itemRecord(item);
+    function rememberHistory(item, extra) {
+        var record = itemRecord(item, extra);
         if (!record) return;
         var list = libraryItems('history').filter(function (one) { return !(one.vod_id === record.vod_id && one.__site === record.__site); });
         list.unshift(record);
         saveLibrary('history', list.slice(0, 200));
+    }
+
+    /** 播放中把进度写回同一条历史，不改变历史排序，也不刷整页。 */
+    var lastHistorySave = 0;
+    function updateHistoryProgress(force) {
+        var view = topView();
+        if (!view || view.view !== 'play' || !view.item || view.liveCtx) return;
+        var current = el.video.currentTime || 0;
+        var total = el.video.duration;
+        if (!current && !force) return;
+        var now = Date.now();
+        if (!force && now - lastHistorySave < 5000) return;
+        lastHistorySave = now;
+        var record = itemRecord(view.item, {
+            position: current, duration: isFinite(total) && total > 0 ? total : 0,
+            groupFlag: view.group && view.group.flag || '', epIndex: view.index || 0,
+            epName: view.ep && view.ep.name || view.title || ''
+        });
+        if (!record) return;
+        var list = libraryItems('history');
+        var found = false;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].vod_id === record.vod_id && list[i].__site === record.__site) {
+                record.time = list[i].time || Date.now();
+                list[i] = record;
+                found = true;
+                break;
+            }
+        }
+        if (found) saveLibrary('history', list);
     }
 
     function isFavorite(item) {
@@ -317,7 +351,8 @@
             saveLibrary(view.kind, [], function () { showBanner('已清空'); history.back(); });
         };
         el.cats.appendChild(clear);
-        el.grid.className = 'grid';
+        el.grid.className = 'grid portrait';
+        el.grid.style.setProperty('--ratio', '0.75');
         el.grid.innerHTML = '';
         view.items.forEach(function (item, index) {
             var card = document.createElement('div');
@@ -333,9 +368,16 @@
             card.appendChild(name);
             var remark = document.createElement('p');
             remark.className = 'card-remark';
-            remark.textContent = item.vod_remarks || item.type_name || '';
+            var progress = view.kind === 'history' && item.position > 0
+                    ? (item.epName ? item.epName + ' · ' : '') + '看到 ' + fmt(item.position)
+                    + (item.duration ? ' / ' + fmt(item.duration) : '')
+                    : '';
+            remark.textContent = progress || item.vod_remarks || item.type_name || '';
             card.appendChild(remark);
-            card.onclick = function () { openDetail(item.vod_id, item.__site); };
+            card.onclick = function () {
+                if (view.kind === 'history') resumeHistory(item);
+                else openDetail(item.vod_id, item.__site);
+            };
             var del = document.createElement('button');
             del.className = 'card-del';
             del.textContent = '删除';
@@ -349,6 +391,30 @@
             card.appendChild(del);
             el.grid.appendChild(card);
         });
+    }
+
+    /** 历史卡片直接按上次的线路/集数和进度起播，不再先进详情页。 */
+    function resumeHistory(record) {
+        if (!record || !record.vod_id) return;
+        busy(true);
+        api({ key: record.__site, ids: record.vod_id }).then(function (data) {
+            var item = (data.list || [])[0];
+            if (!item) throw new Error('详情为空');
+            item.__site = record.__site;
+            var groups = parseEpisodes(item);
+            if (!groups.length) throw new Error('该片没有可播放的剧集地址');
+            var group = groups.filter(function (one) { return one.flag === record.groupFlag; })[0] || groups[0];
+            var index = Number(record.epIndex) || 0;
+            if (!group.episodes[index] || (record.epName && group.episodes[index].name !== record.epName)) {
+                index = 0;
+                for (var i = 0; i < group.episodes.length; i++) {
+                    if (group.episodes[i].name === record.epName) { index = i; break; }
+                }
+            }
+            play(item, group, index, { seekTo: record.position, forceFullscreen: true });
+        }).catch(function (e) {
+            showBanner(e.message || '历史续播失败');
+        }).finally(function () { busy(false); });
     }
 
     /* ---------------- 基础工具 ---------------- */
@@ -366,6 +432,14 @@
     function hideBanner() {
         el.banner.hidden = true;
         el.banner.textContent = '';
+    }
+
+    /** 短提示：成功类反馈只闪现一下，不占用底部提示位。 */
+    function showQuickBanner(text) {
+        showBanner(text);
+        setTimeout(function () {
+            if (el.banner.textContent === text) hideBanner();
+        }, 1200);
     }
 
     function busy(on) {
@@ -425,6 +499,11 @@
         return pic.charAt(0) === '/' ? withToken(pic) : pic;
     }
 
+    /** 后端 /livelink 已经给出 /webplayer/stream 代理地址，前端不能再套一层代理。 */
+    function isOwnProxy(target) {
+        return /\/webplayer\/(stream|cenc|live|file|smbfile)(\?|$)/.test(String(target || ''));
+    }
+
     function streamUrl(target, headers) {
         var url = STREAM + '?u=' + encodeURIComponent(target);
         if (headers && Object.keys(headers).length) url += '&h=' + encodeURIComponent(JSON.stringify(headers));
@@ -473,6 +552,7 @@
             updateSiteLabel();
             updateSourceLabel();
             renderSiteList('');
+            fillSearchScopes();
             applyStyle();
             applyTitleLines();
             log('sites', state.sites.length, 'current', state.site);
@@ -484,7 +564,7 @@
         var style = state.style || {};
         var type = style.type || 'rect';
         var ratio = Number(style.ratio) > 0 ? Math.min(4, Number(style.ratio)) : 0.75;
-        el.grid.classList.remove('portrait', 'land', 'list');
+        el.grid.classList.remove('portrait', 'land', 'list', 'text-only');
         if (type === 'list') {
             el.grid.classList.add('list');
             el.grid.style.setProperty('--ratio', '0.75');
@@ -796,7 +876,8 @@
 
     /* ---------------- 播放：解析地址 ---------------- */
 
-    function play(item, group, index) {
+    function play(item, group, index, opts) {
+        opts = opts || {};
         var ep = group.episodes[index];
         busy(true);
         api({ key: item.__site || state.site, flag: group.flag, id: ep.url }).then(function (data) {
@@ -824,12 +905,17 @@
             }
             var view = {
                 view: 'play', item: item, group: group, index: index, ep: ep,
-                target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || ''
+                target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null,
+                title: ep.name || '', fullTitle: (item.vod_name || '') + (ep.name ? ' - ' + ep.name : ''),
+                seekTo: Number(opts.seekTo) || 0
             };
-            rememberHistory(item);
+            rememberHistory(item, {
+                position: view.seekTo, duration: 0, groupFlag: group.flag || '',
+                epIndex: index, epName: ep.name || ''
+            });
             pushView(view);
             openPlayerFrom(view);
-            if (settings && settings.autoFullscreen) autoFullscreen();
+            if (opts.forceFullscreen || (settings && settings.autoFullscreen)) autoFullscreen();
         }).catch(function (e) {
             tip(e.message || '播放失败');
         }).finally(function () { busy(false); });
@@ -862,6 +948,7 @@
         state.index = view.index;
         state.item = view.item;
         state.liveCtx = view.liveCtx || null;
+        state.pendingSeek = Number(view.seekTo) || 0;
         applyOsdItems();
         renderPlayerEpisodes();
         startVideo(view);
@@ -929,9 +1016,11 @@
             view.headers = pickHeaders(data.header || data.headers);
             view.drm = data.drm || null;
             view.title = view.ep.name || '';
+            view.fullTitle = (item.vod_name || '') + (view.ep.name ? ' - ' + view.ep.name : '');
             state.index = index;
+            state.pendingSeek = 0;
             el.playerTitle.textContent = view.title;
-            rememberHistory(item);
+            rememberHistory(item, { position: 0, duration: 0, groupFlag: group.flag || '', epIndex: index, epName: view.ep.name || '' });
             renderPlayerEpisodes();
             renderEpisodeSheet();
             startVideo(view);
@@ -1336,6 +1425,9 @@
      */
     function sourceUrl(view) {
         if (!view) return '';
+        // webview 直播拿到的已经是后端代理地址（可能已带 h），直接补令牌使用，
+        // 否则会变成 /stream?u=/stream?... 的二次代理，探测和起播都会失败。
+        if (isOwnProxy(view.target)) return withToken(view.target);
         if (view.drm && view.drm.key) return cencUrl(view.target, view.headers, view.drm.key);
         var headers = view.headers || {};
         var engine = pickEngine(view.target);
@@ -1386,6 +1478,12 @@
         state.fallbackView = view;
         state.directTried = false;
         state.proxyTried = false;
+        // 已在代理里的地址不再探测：相对代理地址对 /probe 来说没有令牌，必然报“不支持”。
+        if (isOwnProxy(view.target)) {
+            state.lastProbe = null;
+            playByEngine(view, sourceUrl(view));
+            return;
+        }
         if (pickEngine(view.target) === 'live') {
             // /rtp/ 网关不能先探测：Range/HEAD 会被上游拒绝，还会白读一段直播流。
             // 通路由后端 /livelink 决定，失败再由 liveTry 换另一条。
@@ -1666,7 +1764,7 @@
             }
             return;
         }
-        var params = { u: view.target, t: view.title || '' };
+        var params = { u: view.target, t: view.fullTitle || view.title || '' };
         if (view.headers && Object.keys(view.headers).length) params.h = JSON.stringify(view.headers);
         if (view.drm && view.drm.key) params.key = view.drm.key;
         var href = withToken('/webplayer/playlist.m3u?' + qs(params));
@@ -1678,7 +1776,7 @@
         } catch (e) {
             log('handoff jump failed', e && e.message);
         }
-        showBanner('正在把播放列表交给本机播放器；没反应就再点一次，或手动打开下载的 webhtv.m3u', true);
+        showBanner('正在把播放列表交给本机播放器；没反应就再点一次，或手动打开下载的 m3u', true);
     }
 
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
@@ -1736,28 +1834,78 @@
         else tip(text);
     }
 
+
+    /**
+     * 静音起播后的自动开声：先取消静音，再等一个短周期确认播放没有被浏览器暂停。
+     * 如果浏览器以“无用户手势”为由暂停，则退回静音播放，并保留首次点按解锁。
+     */
+    function tryAutoUnmute() {
+        if (!state.autoMuted) return;
+        try { el.video.muted = false; } catch (e) { return; }
+        setTimeout(function () {
+            if (!state.autoMuted) return;
+            if (el.video.paused || el.video.muted) {
+                // 自动开声被拒绝：恢复静音继续播，首次点按仍会开声。
+                try { el.video.muted = true; } catch (e) { }
+                var again = el.video.play();
+                if (again && again.catch) again.catch(function () { });
+                showBanner('自动开声失败，请点一下屏幕开启声音', true);
+            } else {
+                // 自动开声成功，不再要求用户额外点一次。
+                state.autoMuted = false;
+            }
+        }, 500);
+    }
+
     function playVideo() {
         try { el.video.playbackRate = state.speed || 1; } catch (e) { }
+        // 上一次被静音兜底后，换一集/换频道先恢复用户音量重新争取带声音起播。
+        if (state.autoMuted) {
+            state.autoMuted = false;
+            try { el.video.muted = state.volume <= 0.001; } catch (e) { }
+        }
         var promise = el.video.play();
         if (promise && promise.catch) promise.catch(function () {
             // 异步解析（尤其 webview 直播）会丢掉用户手势，Chrome 拒绝带声音自动播放。
-            // 先静音起播保证出画面，再提示用户点画面开声音；不能让它落到 15 秒超时。
+            // 先静音起播保证出画面，再自动尝试开声；不能让它落到 15 秒超时。
             log('autoplay blocked, retry muted');
+            state.autoMuted = true;
             el.video.muted = true;
             clearWatchdog();
             state.engineStarted = true;
             var retry = el.video.play();
             if (retry && retry.then) retry.then(function () {
-                showBanner('浏览器拦截了自动播放，已静音起播；点画面开声音', true);
+                // 静音起播成功后立刻尝试自动恢复声音；浏览器若拒绝，会暂停播放。
+                tryAutoUnmute();
             }).catch(function () {
-                showBanner('浏览器拦截了自动播放，点画面继续', true);
+                showBanner('浏览器拦截了自动播放，点一下继续', true);
             });
-            else showBanner('浏览器拦截了自动播放，点画面继续', true);
+            else showBanner('浏览器拦截了自动播放，点一下继续', true);
             updatePlayButton();
         });
         showCtrl();
         startClock();
     }
+
+    // 静音兜底后，任意位置第一次点按（包括控制栏按钮）都恢复声音，避免必须点画面。
+    document.addEventListener('pointerdown', function () {
+        if (state.wantFullscreen) {
+            state.wantFullscreen = false;
+            requestStageFullscreen();
+        }
+        if (!state.autoMuted) return;
+        state.autoMuted = false;
+        el.video.muted = false;
+        showQuickBanner('声音已开启');
+        if (el.video.paused) {
+            // 等本次点击的按钮逻辑先执行，避免点“暂停”时又被这里自动拉起。
+            setTimeout(function () {
+                if (!el.video.paused) return;
+                var again = el.video.play();
+                if (again && again.catch) again.catch(function () { });
+            }, 0);
+        }
+    }, true);
 
     /* ---------------- 控制栏与屏显 ---------------- */
 
@@ -1824,15 +1972,27 @@
     el.video.addEventListener('timeupdate', function () {
         if (el.video.currentTime > 0.2) markStarted();
         updateOsdProgress();
+        if (state.pendingSeek > 0 && isFinite(el.video.duration) && el.video.duration > 0) {
+            try { el.video.currentTime = Math.min(state.pendingSeek, Math.max(0, el.video.duration - 1)); } catch (e) { }
+            state.pendingSeek = 0;
+        }
+        updateHistoryProgress();
     });
     el.video.addEventListener('playing', markStarted);
     el.video.addEventListener('loadedmetadata', function () {
         updateOsdProgress();
         updateResolution();
+        if (state.pendingSeek > 0 && isFinite(el.video.duration) && el.video.duration > 0) {
+            try { el.video.currentTime = Math.min(state.pendingSeek, Math.max(0, el.video.duration - 1)); } catch (e) { }
+            state.pendingSeek = 0;
+        }
     });
     el.video.addEventListener('resize', updateResolution);
     el.video.addEventListener('play', updatePlayButton);
-    el.video.addEventListener('pause', updatePlayButton);
+    el.video.addEventListener('pause', function () {
+        updatePlayButton();
+        updateHistoryProgress(true);
+    });
 
     el.seek.addEventListener('input', function () {
         dragging = true;
@@ -1881,14 +2041,31 @@
     }
 
     /** 视频是横是竖：以真实画面宽高为准，还没拿到元数据时按横屏处理。 */
+    /** requestFullscreen 返回 Promise；权限被 WebView 拒绝时要吞掉，否则会弹“页面脚本出错”。 */
+    function requestStageFullscreen() {
+        var stage = el.stage;
+        var request = stage.requestFullscreen || stage.webkitRequestFullscreen;
+        if (request) {
+            try {
+                var promise = request.call(stage);
+                if (promise && promise.catch) return promise.then(function () { return true; }).catch(function () { return false; });
+                return Promise.resolve(true);
+            } catch (e) { return Promise.resolve(false); }
+        }
+        if (el.video.webkitEnterFullscreen) {
+            try { el.video.webkitEnterFullscreen(); return Promise.resolve(true); } catch (e) { return Promise.resolve(false); }
+        }
+        return Promise.resolve(false);
+    }
+
     function autoFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) return;
-        try {
-            var stage = el.stage;
-            var request = stage.requestFullscreen || stage.webkitRequestFullscreen;
-            if (request) request.call(stage);
-            else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
-        } catch (e) { }
+        // 异步解析后浏览器可能已经不认这次手势：失败先记下，等用户下一次点按时补一次，
+        // 不能把 Promise 拒绝留给 window 去弹“页面脚本出错”。
+        state.wantFullscreen = true;
+        requestStageFullscreen().then(function (ok) {
+            if (ok) state.wantFullscreen = false;
+        });
     }
 
     function toggleFullscreen() {
@@ -1896,10 +2073,7 @@
             (document.exitFullscreen || document.webkitExitFullscreen || function () { }).call(document);
             return;
         }
-        var stage = el.stage;
-        var request = stage.requestFullscreen || stage.webkitRequestFullscreen;
-        if (request) request.call(stage);
-        else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
+        requestStageFullscreen();
     }
 
     /**
@@ -2136,9 +2310,10 @@
         }
         if (current.mode === 'vertical') { hideHudSoon(); return; }
         // 没形成手势：单击显隐控制栏（延迟 260ms 以区分双击），双击全屏/退出全屏。
-        if (el.video.muted) {
+        if (state.autoMuted) {
+            state.autoMuted = false;
             el.video.muted = false;
-            showBanner('声音已开启');
+            showQuickBanner('声音已开启');
         }
         if (el.video.paused) {
             var again = el.video.play();
@@ -2474,6 +2649,7 @@
     document.getElementById('setOsdRes').onchange = function () { settings.osd.res = this.checked; saveSettings(); applyOsdItems(); };
     document.getElementById('setOsdTime').onchange = function () { settings.osd.time = this.checked; saveSettings(); applyOsdItems(); };
     document.getElementById('setOsdProgress').onchange = function () { settings.osd.progress = this.checked; saveSettings(); applyOsdItems(); };
+    document.getElementById('setSearchScope').onchange = function () { settings.searchScope = this.value; saveSettings(); };
     document.getElementById('settingsReset').onclick = function () {
         settings = defaultSettings();
         saveSettings();
@@ -2501,12 +2677,56 @@
         state.mode = 'search';
         state.keyword = word;
         state.folderName = '';
-        el.searchFilters.hidden = false;
+        applyStyle();
         pushView({ view: 'list', mode: 'search', keyword: word, items: [], tid: '', site: state.site, page: 1 });
         el.pager.hidden = true;
         el.cats.hidden = true;
         runSearch(word);
     };
+
+    /** 站点名里的分组标签：方括号 [听]、竖线 | PQ，与 App 的分组规则一致。 */
+    function siteGroups(site) {
+        var name = String(site && site.name || '');
+        var groups = [];
+        var bracket = /\[([^\]]+)\]/g;
+        var match;
+        while ((match = bracket.exec(name))) if (match[1].trim()) groups.push(match[1].trim());
+        var pipe = name.match(/[|｜]\s*([^|｜]+?)\s*$/);
+        if (pipe && pipe[1].trim()) groups.push(pipe[1].trim());
+        return groups.filter(function (one, index) { return groups.indexOf(one) === index; });
+    }
+
+    function searchTags() {
+        var tags = [];
+        (state.sites || []).forEach(function (site) {
+            siteGroups(site).forEach(function (tag) { if (tags.indexOf(tag) < 0) tags.push(tag); });
+        });
+        return tags;
+    }
+
+    /** 搜索范围选项跟着当前接口的站点名实时重建；接口切走后旧标签自动回落到当前源。 */
+    function fillSearchScopes() {
+        if (!settings) return;
+        var wanted = settings.searchScope || 'current';
+        var options = [{ value: 'current', label: '当前源' }, { value: 'all', label: '全部源' }];
+        searchTags().forEach(function (tag) { options.push({ value: 'tag:' + tag, label: '标签：' + tag }); });
+        var exists = options.some(function (one) { return one.value === wanted; });
+        if (!exists) { settings.searchScope = 'current'; saveSettings(); wanted = 'current'; }
+        var select = document.getElementById('setSearchScope');
+        if (!select) return;
+        select.innerHTML = '';
+        options.forEach(function (one) {
+            var option = document.createElement('option');
+            option.value = one.value;
+            option.textContent = one.label;
+            select.appendChild(option);
+        });
+        select.value = wanted;
+    }
+
+    function searchableSites() {
+        return (state.sites || []).filter(function (site) { return Number(site.searchable) === 1; });
+    }
 
     function runSearch(word) {
         var view = topView();
@@ -2516,31 +2736,25 @@
         }
         busy(true);
         hideBanner();
-        if (state.searchScope === 'current') {
-            return searchSite(state.site, word).then(function (list) {
-                decorate(list, state.site);
-                renderGrid(list, true);
-            }).catch(function (e) {
-                showBanner(e.message || '搜索失败');
-            }).finally(function () { busy(false); });
+        var scope = (settings && settings.searchScope) || 'current';
+        var sites;
+        if (scope === 'current') {
+            sites = [state.site];
+        } else if (scope.indexOf('tag:') === 0) {
+            var tag = scope.substring(4);
+            sites = searchableSites().filter(function (site) { return siteGroups(site).indexOf(tag) >= 0; }).map(function (site) { return site.key; });
+            if (!sites.length) { busy(false); showBanner('没有站点属于这个标签'); return Promise.resolve(); }
+        } else {
+            sites = searchableSites().map(function (site) { return site.key; });
+            sites = sites.filter(function (key, index) { return index === 0 || key !== state.site; });
+            if (sites.indexOf(state.site) >= 0) sites.splice(sites.indexOf(state.site), 1);
+            sites.unshift(state.site);
         }
-        if (state.searchScope === 'tag') {
-            return searchSite(state.site, word, state.tid).then(function (list) {
-                decorate(list, state.site);
-                renderGrid(list, true);
-            }).catch(function (e) {
-                showBanner(e.message || '当前分类搜索失败');
-            }).finally(function () { busy(false); });
-        }
-        // 全部：当前源先出结果，再串行补搜其他可搜源，避免一次性并发压满手机端。
-        showBanner('正在搜索全部源…', true);
+        showBanner(scope === 'current' ? '正在搜索当前源…' : '正在按所选范围搜索…', true);
         var merged = [];
         var seen = {};
         var chain = Promise.resolve();
-        var sources = [state.site].concat(state.sites.filter(function (site) {
-            return site.key !== state.site && Number(site.searchable) === 1;
-        }).map(function (site) { return site.key; }).slice(0, 7));
-        sources.forEach(function (siteKey) {
+        sites.forEach(function (siteKey) {
             chain = chain.then(function () {
                 return searchSite(siteKey, word).then(function (list) {
                     decorate(list, siteKey);
@@ -2561,16 +2775,6 @@
             if (!merged.length) showBanner('没有搜到结果');
         }).finally(function () { busy(false); });
     }
-
-    Array.prototype.forEach.call(el.searchFilters.querySelectorAll('button'), function (button) {
-        button.onclick = function () {
-            state.searchScope = button.getAttribute('data-scope') || 'all';
-            Array.prototype.forEach.call(el.searchFilters.querySelectorAll('button'), function (one) {
-                one.className = 'chip' + (one === button ? ' on' : '');
-            });
-            if (state.keyword && topView() && topView().mode === 'search') runSearch(state.keyword);
-        };
-    });
 
     function searchSite(siteKey, word, tid) {
         var params = { key: siteKey, wd: word, quick: 1, pg: 1 };

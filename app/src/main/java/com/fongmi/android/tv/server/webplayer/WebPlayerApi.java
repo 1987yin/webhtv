@@ -1148,7 +1148,7 @@ public class WebPlayerApi implements Process {
             target = "http://" + host + target;
         }
         if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
-        String name = TextUtils.isEmpty(title) ? "webhtv" : title.replace('\r', ' ').replace('\n', ' ').trim();
+        String name = handoffName(title);
         Map<String, String> map = headerMap(headers);
         String ua = headerOf(map, "user-agent");
         String referer = headerOf(map, "referer");
@@ -1174,10 +1174,19 @@ public class WebPlayerApi implements Process {
             where = "proxy";
         }
         Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, body.toString());
-        response.addHeader("Content-Disposition", "attachment; filename=\"webhtv.m3u\"");
+        // 文件名用影片/剧集标题，避免所有 m3u 都叫 webhtv.m3u 被播放器/缓存当成同一个文件。
+        response.addHeader("Content-Disposition", "attachment; filename=\"webhtv.m3u\"; filename*=UTF-8''" + encode(name + ".m3u"));
         response.addHeader("Cache-Control", "no-store");
         SpiderDebug.log(TAG, "handoff %s mode=%s title=%s", shortUrl(target), where, name);
         return response;
+    }
+
+    /** 交付给本机播放器的 m3u 文件名：保留片名，去掉路径/控制字符并限长。 */
+    private String handoffName(String title) {
+        String name = TextUtils.isEmpty(title) ? "webhtv" : title;
+        name = name.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", " ").replaceAll("\\s+", " ").trim();
+        if (name.isEmpty()) name = "webhtv";
+        return name.length() > 80 ? name.substring(0, 80).trim() : name;
     }
 
     /** 只取大小写不敏感的头值。 */
