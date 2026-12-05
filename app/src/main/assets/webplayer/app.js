@@ -55,6 +55,7 @@
         btnNext: document.getElementById('btnNext'),
         btnFull: document.getElementById('btnFull'),
         btnOsd: document.getElementById('btnOsd'),
+        btnLink: document.getElementById('btnLink'),
         fallback: document.getElementById('fallback'),
         fallbackText: document.getElementById('fallbackText'),
         fallbackUrl: document.getElementById('fallbackUrl'),
