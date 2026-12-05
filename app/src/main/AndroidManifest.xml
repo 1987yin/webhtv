@@ -213,6 +213,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <receiver
+            android:name=".server.webplayer.WebPlayerStopReceiver"
+            android:exported="false" />
+
         <service
             android:name=".lab.LabRuntimeService"
             android:exported="false"

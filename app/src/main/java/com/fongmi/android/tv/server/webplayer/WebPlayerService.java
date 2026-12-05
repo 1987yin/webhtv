@@ -29,7 +29,7 @@ import androidx.core.content.ContextCompat;
 public class WebPlayerService extends Service {
 
     private static final String CHANNEL = "web_player";
-    private static final int NOTIFY_ID = 0x5B12;
+    static final int NOTIFY_ID = 0x5B12;
 
     /** 进程内真实状态：服务在跑才为 true。进程被杀后静态标记随进程消失，不会残留"已开启"。 */
     private static volatile boolean running;
@@ -116,6 +116,12 @@ public class WebPlayerService extends Service {
                 .setShowWhen(false)
                 .setPriority(NotificationCompat.PRIORITY_LOW);
         if (pending != null) builder.setContentIntent(pending);
+        // 状态栏直接停服务，不用每次进 App 翻菜单。接收器走显式组件，
+        // 不受 Android 12 通知 trampoline 限制（它只发广播，不起 Activity）。
+        Intent stop = new Intent(this, WebPlayerStopReceiver.class).setAction(WebPlayerStopReceiver.ACTION_STOP);
+        PendingIntent stopPending = PendingIntent.getBroadcast(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止服务", stopPending);
         return builder.build();
     }
 
