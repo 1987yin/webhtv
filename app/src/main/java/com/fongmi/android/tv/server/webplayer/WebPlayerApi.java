@@ -539,7 +539,12 @@ public class WebPlayerApi implements Process {
             }
             String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
             com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
-            for (String host : object.keySet()) {
+            java.util.Set<String> hosts = object.keySet();
+            boolean[] online = probeSmbHosts(hosts);
+            int index = 0;
+            for (String host : hosts) {
+                // 离线主机不列出来：点了只会转圈报错，网页端也看得到却播不了。
+                if (!online[index++]) continue;
                 String remark = object.get(host).isJsonPrimitive() ? object.get(host).getAsString() : "";
                 items.add(smbItem(remark.isEmpty() ? host : remark, true, host, "", ""));
             }
@@ -549,6 +554,49 @@ public class WebPlayerApi implements Process {
         com.google.gson.JsonObject body = new com.google.gson.JsonObject();
         body.add("items", items);
         return body.toString();
+    }
+
+    /**
+     * 并发探活：已保存的 SMB 主机逐个 TCP 连接，超时直接判离线，整体最多等 1.2 秒。
+     * 放在并行线程里做，避免 N 台主机串行把接口拖到几秒。
+     */
+    private boolean[] probeSmbHosts(java.util.Set<String> hosts) {
+        boolean[] result = new boolean[hosts.size()];
+        if (hosts.isEmpty()) return result;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
+                Math.min(4, hosts.size()));
+        java.util.List<java.util.concurrent.Future<?>> tasks = new java.util.ArrayList<>();
+        int index = 0;
+        for (String host : hosts) {
+            final int slot = index++;
+            tasks.add(pool.submit(() -> { result[slot] = reachableHost(host); }));
+        }
+        try {
+            for (java.util.concurrent.Future<?> task : tasks) {
+                try { task.get(1200, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) { }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return result;
+    }
+
+    /** host 可能是 "ip" 或 "ip:端口"，默认 445；连不上就当离线。 */
+    private boolean reachableHost(String host) {
+        String hostname = host == null ? "" : host.trim();
+        int port = 445;
+        int colon = hostname.lastIndexOf(':');
+        if (colon > 0 && colon > hostname.lastIndexOf(']')) {
+            try { port = Integer.parseInt(hostname.substring(colon + 1).trim()); } catch (Throwable ignored) { }
+            hostname = hostname.substring(0, colon);
+        }
+        if (hostname.isEmpty()) return false;
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress(hostname, port), 600);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private com.google.gson.JsonObject smbItem(String name, boolean dir, String host, String share, String path) {

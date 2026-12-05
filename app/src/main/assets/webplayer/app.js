@@ -802,7 +802,7 @@
             el.grid.innerHTML = '';
             var items = (data.items || []).filter(function (item) { return item.dir || item.playable; });
             if (!items.length) {
-                el.grid.innerHTML = '<div class="empty">' + (view.host ? '这里没有内容' : 'App 里还没有保存过 SMB 主机') + '</div>';
+                el.grid.innerHTML = '<div class="empty">' + (view.host ? '这里没有内容' : '没有在线的 SMB 主机（离线的不显示，可在手机端确认网络）') + '</div>';
                 return;
             }
             items.forEach(function (item) {
