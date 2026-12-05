@@ -12,7 +12,7 @@
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
-        rotateMode: 'auto', rotateDeg: 0
+        rotateDeg: 0
     };
 
     var el = {
@@ -1385,9 +1385,12 @@
         var view = state.fallbackView;
         // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
         // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
+        // 直播的两条通路由 liveTry 自己换，不能再走"代理失败换直链"的通用重试：
+        // 那条会把 /rtp/ 原地址再交给 liveStart，来回重入，表现就是一串提示闪一下就进兜底。
+        var live = !!(view && view.liveTried);
         var proxied = !!(view && state.playingUrl && state.playingUrl !== view.target
                 && !(view.drm && view.drm.key));
-        if (proxied && !state.directTried) {
+        if (!live && proxied && !state.directTried) {
             state.directTried = true;
             state.retrying = true;
             log('proxy failed, retry direct', view.target ? view.target.substring(0, 80) : '');
@@ -1549,50 +1552,6 @@
     }
 
     /** 视频是横是竖：以真实画面宽高为准，还没拿到元数据时按横屏处理。 */
-    function videoIsLandscape() {
-        var width = el.video.videoWidth || 0;
-        var height = el.video.videoHeight || 0;
-        if (!width || !height) return true;
-        return width >= height;
-    }
-
-    /**
-     * 全屏时按画面宽高比申请屏幕方向：横画面锁横屏，竖画面锁竖屏。
-     * 浏览器只在全屏下允许 lock，失败就退回系统自动旋转，不打断播放。
-     */
-    function isMobileDevice() {
-        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-    }
-
-    function lockOrientation(want, quiet) {
-        // 电脑上的浏览器窗口不能也不该被锁方向，只在手机/平板上申请。
-        if (!isMobileDevice()) return;
-        var orientation = window.screen && window.screen.orientation;
-        if (!orientation || typeof orientation.lock !== 'function') return;
-        try {
-            var result = orientation.lock(want);
-            if (result && result.catch) result.catch(function () {
-                if (!quiet) tip('这个浏览器不允许锁定方向，请在系统里手动旋转');
-            });
-        } catch (e) {
-        }
-    }
-
-    /** 自动模式：跟随画面宽高比；手动模式：用户点了旋转按钮，就按他选的方向。 */
-    function lockOrientationToVideo() {
-        if (state.rotateMode === 'landscape' || state.rotateMode === 'portrait') {
-            lockOrientation(state.rotateMode, true);
-            return;
-        }
-        lockOrientation(videoIsLandscape() ? 'landscape' : 'portrait', true);
-    }
-
-    function unlockOrientation() {
-        var orientation = window.screen && window.screen.orientation;
-        if (!orientation || typeof orientation.unlock !== 'function') return;
-        try { orientation.unlock(); } catch (e) { }
-    }
-
     function toggleFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) {
             (document.exitFullscreen || document.webkitExitFullscreen || function () { }).call(document);
@@ -1604,21 +1563,10 @@
         else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
     }
 
-    // 进出全屏：按画面宽高比锁定/恢复屏幕方向；画面元数据晚到时再按真实比例补一次。
-    function onFullscreenChange() {
-        var full = !!(document.fullscreenElement || document.webkitFullscreenElement);
-        if (full) {
-            lockOrientationToVideo();
-        } else {
-            // 退出全屏回到自动模式，下次全屏重新按画面比例判断。
-            state.rotateMode = 'auto';
-            state.rotateDeg = 0;
-            applyCssRotate(0);
-            unlockOrientation();
-        }
-    }
-
-    /** 电脑上没有 orientation.lock，用 CSS 把画面转 90°，等比缩到屏幕内。 */
+    /**
+     * 不锁屏幕方向（浏览器在全屏下也常直接拒绝 lock），只把 video 画面转 -90°。
+     * 转向后按屏幕长短边比缩放，保证整幅画面仍在可视区域内；转回去就清掉变换。
+     */
     function applyCssRotate(deg) {
         var v = el.video;
         if (!deg) {
@@ -1630,41 +1578,35 @@
         var sh = window.innerHeight || 1;
         var scale = Math.min(sw, sh) / Math.max(sw, sh);
         v.style.transformOrigin = 'center center';
-        v.style.transform = 'rotate(90deg) scale(' + scale.toFixed(4) + ')';
+        v.style.transform = 'rotate(' + deg + 'deg) scale(' + scale.toFixed(4) + ')';
     }
 
-    /** 手动旋转：全屏时在横/竖之间切换，次数不限；再按全屏时回到自动。 */
+    function resetRotate() {
+        state.rotateDeg = 0;
+        applyCssRotate(0);
+    }
+
+    /** 旋转按钮：全屏下在「画面转 -90°」和「恢复」之间切换，不限制次数。 */
     function rotateManually() {
         if (!(document.fullscreenElement || document.webkitFullscreenElement)
-                && !(el.video.webkitDisplayingFullscreen)) {
-            tip('先进入全屏，再用旋转按钮切横竖屏');
+                && !el.video.webkitDisplayingFullscreen) {
+            showBanner('先进入全屏，再点旋转');
             return;
         }
-        var current = state.rotateMode === 'auto'
-                ? (videoIsLandscape() ? 'landscape' : 'portrait')
-                : state.rotateMode;
-        var next = current === 'landscape' ? 'portrait' : 'landscape';
-        state.rotateMode = next;
-        if (isMobileDevice()) {
-            applyCssRotate(0);
-            lockOrientation(next, false);
-        } else {
-            // 电脑端窗口不能锁方向，直接转画面；转回去时复位。
-            var deg = state.rotateDeg ? 0 : 90;
-            state.rotateDeg = deg;
-            applyCssRotate(deg);
-        }
-        showHud(next === 'landscape' ? '横屏' : '竖屏');
+        state.rotateDeg = state.rotateDeg ? 0 : -90;
+        applyCssRotate(state.rotateDeg);
+        showHud(state.rotateDeg ? '画面已转 -90°' : '画面已恢复');
+        hideHudSoon();
+    }
+
+    function onFullscreenChange() {
+        // 退出全屏一律复位，下一次全屏从正常方向开始。
+        if (!(document.fullscreenElement || document.webkitFullscreenElement)) resetRotate();
     }
 
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
-    el.video.addEventListener('loadedmetadata', function () {
-        if (document.fullscreenElement || document.webkitFullscreenElement) lockOrientationToVideo();
-    });
-    // iOS 走 video 自带全屏，不经过 document 的 fullscreenchange。
-    el.video.addEventListener('webkitbeginfullscreen', lockOrientationToVideo);
-    el.video.addEventListener('webkitendfullscreen', unlockOrientation);
+    el.video.addEventListener('webkitendfullscreen', resetRotate);
 
     /* ---- 手势 ---- */
     /* 单击显隐控制栏；长按 2 倍速；左右滑动快进/快退；

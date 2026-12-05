@@ -898,12 +898,17 @@ public class WebPlayerApi implements Process {
     private String liveLinkJson(String target, String headers) {
         // webview:// 网页频道：先在手机端 WebView 里把页面跑一遍，截出它自己的媒体地址。
         if (WebPageLiveResolver.isWebPage(target)) return webPageLinkJson(target);
-        boolean ts = false;
-        try {
-            String probe = probeOf(target, headers);
-            ts = probe.contains("\"container\":\"ts\"");
-        } catch (Throwable e) {
-            SpiderDebug.log(TAG, "livelink probe failed %s: %s", shortUrl(target), e.getMessage());
+        // http 包 RTP 的网关（/rtp/239.x.x.x:port）十有八九直接吐 TS，先按直通试。
+        // 探测要在网关上多开一条连接、还会读掉 256KB 直播数据，失败时反而误判成"必须转封装"，
+        // 所以这类地址不再探测：直通失败由前端自动换转封装那条。
+        boolean ts = isHttp(target) && target.contains("/rtp/");
+        if (!ts) {
+            try {
+                String probe = probeOf(target, headers);
+                ts = probe.contains("\"container\":\"ts\"");
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "livelink probe failed %s: %s", shortUrl(target), e.getMessage());
+            }
         }
         String query = "?u=" + URLEncoder.encode(target, StandardCharsets.UTF_8)
                 + (TextUtils.isEmpty(headers) ? "" : "&h=" + URLEncoder.encode(headers, StandardCharsets.UTF_8));
@@ -1244,6 +1249,8 @@ public class WebPlayerApi implements Process {
         String absolute = resolved == null ? value : resolved.toString();
         StringBuilder builder = new StringBuilder(STREAM).append("?u=").append(encode(absolute));
         if (!TextUtils.isEmpty(headers)) builder.append("&h=").append(encode(headers));
+        // 改写出来的子播放列表/分片也要带令牌，否则 hls.js 拿到的全是 401，表现为黑屏。
+        builder.append("&k=").append(encode(WebPlayerToken.get()));
         return builder.toString();
     }
 
