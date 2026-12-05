@@ -310,7 +310,7 @@ public class WebPlayerApi implements Process {
      * 直播列表：沿用 App 已加载的直播配置（LiveConfig），按「线路 → 分组 → 频道」出树。
      * 频道只带首条线路地址和 ua/referer，前端据此决定是否走代理补头。
      */
-    private Response liveJson() {
+    private String liveJson() {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonArray lives = new com.google.gson.JsonArray();
@@ -425,7 +425,7 @@ public class WebPlayerApi implements Process {
      * 本地文件：只允许浏览外部存储根目录以内，防止越权读别的目录。
      * 目录项带 dir / playable 标记，前端按后缀决定能否直接播。
      */
-    private Response fileJson(String path) {
+    private String fileJson(String path) {
         try {
             java.io.File root = android.os.Environment.getExternalStorageDirectory();
             java.io.File dir = TextUtils.isEmpty(path) ? root : new java.io.File(path);
