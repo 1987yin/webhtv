@@ -214,7 +214,7 @@ public class WebPlayerApi implements Process {
     private Response probe(IHTTPSession session) {
         String target = session.getParms().get("u");
         String headers = session.getParms().get("h");
-        if (!isHttp(target)) return json(probeJson("unknown", "unknown", true, ""));
+        if (!isHttp(target)) return json(probeJson("unknown", "unknown", true, true, ""));
         String key = target + "|" + (headers == null ? "" : headers);
         Object[] cached = PROBE_CACHE.get(key);
         if (cached != null && System.currentTimeMillis() - (Long) cached[1] < PROBE_TTL) return json((String) cached[0]);
@@ -230,7 +230,7 @@ public class WebPlayerApi implements Process {
             Request.Builder builder = new Request.Builder().url(target).header("Range", "bytes=0-262143");
             applyHeaders(builder, headers);
             try (okhttp3.Response upstream = OkHttp.client(15000).newCall(builder.build()).execute()) {
-                if (!upstream.isSuccessful() || upstream.body() == null) return probeJson("unknown", "unknown", true, "");
+                if (!upstream.isSuccessful() || upstream.body() == null) return probeJson("unknown", "unknown", true, true, "");
                 byte[] buffer = new byte[262144];
                 int read = 0;
                 InputStream input = upstream.body().byteStream();
@@ -247,12 +247,16 @@ public class WebPlayerApi implements Process {
                             ? "这条是 MKV 容器，浏览器一般无法解码"
                             : "这条是 HEVC(H.265) 编码，多数浏览器无法解码";
                 }
-                SpiderDebug.log(TAG, "probe %s container=%s codec=%s in %sms", shortUrl(target), result[0], result[1], System.currentTimeMillis() - start);
-                return probeJson(result[0], result[1], supported, hint);
+                // 直播流（直播 FLV/TS）没有 Content-Length 且不认 Range，flv.js 必须用直播模式打开；
+                // 静态文件相反，用静态模式才能拖动。判据放在这里，前端不用再猜。
+                boolean live = upstream.body().contentLength() < 0
+                        && !"bytes".equalsIgnoreCase(String.valueOf(upstream.header("Accept-Ranges")));
+                SpiderDebug.log(TAG, "probe %s container=%s codec=%s live=%s in %sms", shortUrl(target), result[0], result[1], live, System.currentTimeMillis() - start);
+                return probeJson(result[0], result[1], supported, live, hint);
             }
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "probe failed %s: %s", shortUrl(target), e.getMessage());
-            return probeJson("unknown", "unknown", true, "");
+            return probeJson("unknown", "unknown", true, true, "");
         }
     }
 
@@ -279,14 +283,18 @@ public class WebPlayerApi implements Process {
         return "unknown";
     }
 
-    private String probeJson(String container, String codec, boolean supported, String hint) {
+    private String probeJson(String container, String codec, boolean supported, boolean live, String hint) {
         return "{\"container\":\"" + container + "\",\"codec\":\"" + codec
-                + "\",\"supported\":" + supported + ",\"hint\":\"" + hint + "\"}";
+                + "\",\"supported\":" + supported + ",\"live\":" + live + ",\"hint\":\"" + hint + "\"}";
     }
 
     /**
-     * 交接给本机播放器：生成一个 .m3u 播放列表，里面的地址仍是带令牌的代理地址，
-     * 所以鉴权、请求头、加密源解密都还在手机端这边，浏览器只是把文件交给系统默认播放器。
+     * 交接给本机播放器：能不用代理就不用代理。
+     * 分三档：
+     * 1. 无请求头、无 DRM：直接给原始直链，外部播放器怎么都能播；
+     * 2. 只有 UA / Referer：直链 + #EXTVLCOPT 两行，m3u 能表达的头就这两类；
+     * 3. 其它任意头（web-sign、X-Client、Cookie 等）或需要 CENC 解密：只能给代理地址，
+     *    因为这些头/密钥只有手机端能补上，写不进 m3u。
      */
     private Response handoff(IHTTPSession session) {
         String target = session.getParms().get("u");
@@ -295,22 +303,61 @@ public class WebPlayerApi implements Process {
         String title = session.getParms().get("t");
         if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
         String host = session.getHeaders().get("host");
-        if (TextUtils.isEmpty(host)) return Nano.error(Response.Status.BAD_REQUEST, "Missing host");
-        StringBuilder url = new StringBuilder("http://").append(host);
-        if (!TextUtils.isEmpty(key)) {
-            url.append(CENC).append("?u=").append(encode(target)).append("&key=").append(encode(key));
-        } else {
-            url.append(STREAM).append("?u=").append(encode(target));
-        }
-        if (!TextUtils.isEmpty(headers)) url.append("&h=").append(encode(headers));
-        url.append("&k=").append(WebPlayerToken.get());
         String name = TextUtils.isEmpty(title) ? "webhtv" : title.replace('\r', ' ').replace('\n', ' ').trim();
-        String body = "#EXTM3U\n#EXTINF:-1," + name + "\n" + url + "\n";
-        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, body);
+        Map<String, String> map = headerMap(headers);
+        String ua = headerOf(map, "user-agent");
+        String referer = headerOf(map, "referer");
+        boolean viaProxy = !TextUtils.isEmpty(key) || !isSimpleHeaders(map);
+        StringBuilder body = new StringBuilder("#EXTM3U\n#EXTINF:-1,").append(name).append('\n');
+        String where;
+        if (!viaProxy) {
+            if (!TextUtils.isEmpty(ua)) body.append("#EXTVLCOPT:http-user-agent=").append(ua).append('\n');
+            if (!TextUtils.isEmpty(referer)) body.append("#EXTVLCOPT:http-referrer=").append(referer).append('\n');
+            body.append(target).append('\n');
+            where = "direct";
+        } else {
+            if (TextUtils.isEmpty(host)) return Nano.error(Response.Status.BAD_REQUEST, "Missing host");
+            StringBuilder url = new StringBuilder("http://").append(host);
+            if (!TextUtils.isEmpty(key)) {
+                url.append(CENC).append("?u=").append(encode(target)).append("&key=").append(encode(key));
+            } else {
+                url.append(STREAM).append("?u=").append(encode(target));
+            }
+            if (!TextUtils.isEmpty(headers)) url.append("&h=").append(encode(headers));
+            url.append("&k=").append(WebPlayerToken.get());
+            body.append(url).append('\n');
+            where = "proxy";
+        }
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, body.toString());
         response.addHeader("Content-Disposition", "attachment; filename=\"webhtv.m3u\"");
         response.addHeader("Cache-Control", "no-store");
-        SpiderDebug.log(TAG, "handoff %s title=%s", shortUrl(target), name);
+        SpiderDebug.log(TAG, "handoff %s mode=%s title=%s", shortUrl(target), where, name);
         return response;
+    }
+
+    /** 只取大小写不敏感的头值。 */
+    private String headerOf(Map<String, String> map, String name) {
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (entry.getKey() != null && name.equalsIgnoreCase(entry.getKey().trim())) {
+                String value = entry.getValue();
+                return value == null ? "" : value.replace('\r', ' ').replace('\n', ' ');
+            }
+        }
+        return "";
+    }
+
+    /**
+     * m3u 只能补 UA/Referer，其它头（web-sign、X-Client、Cookie、Authorization…）写不进去，
+     * 只能继续走代理代发。空头也算"简单"，直接给直链。
+     */
+    private boolean isSimpleHeaders(Map<String, String> map) {
+        for (String name : map.keySet()) {
+            if (name == null) continue;
+            String lower = name.trim().toLowerCase(Locale.US);
+            if (lower.isEmpty() || "user-agent".equals(lower) || "referer".equals(lower)) continue;
+            return false;
+        }
+        return true;
     }
 
     /**

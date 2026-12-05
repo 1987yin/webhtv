@@ -101,15 +101,18 @@ public final class WebPlayerDialog {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1);
             params.topMargin = dp(6);
+            toggle.setSingleLine(true);
             row.addView(toggle, params);
             Button copy = new Button(activity);
             copy.setAllCaps(false);
             copy.setText(R.string.web_player_copy);
+            copy.setSingleLine(true);
             copy.setOnClickListener(v -> copy());
             row.addView(copy, params);
             Button regen = new Button(activity);
             regen.setAllCaps(false);
             regen.setText(R.string.web_player_regen);
+            regen.setSingleLine(true);
             regen.setOnClickListener(v -> regenerate());
             row.addView(regen, params);
             return row;

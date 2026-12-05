@@ -580,10 +580,20 @@
         return 'auto';
     }
 
+    /**
+     * 播放地址：能不代理就不代理。
+     * - CENC 加密源必须走 /webplayer/cenc（密钥只有手机端有）；
+     * - hls.js / flv.js / mpegts.js 走 fetch，跨域会被 CORS 拦住，仍走代理；
+     * - 原生 <video> 直接播的 mp4 这类，没有请求头就直接用原始直链，少包一层。
+     */
     function sourceUrl(view) {
-        return view && view.drm && view.drm.key
-                ? cencUrl(view.target, view.headers, view.drm.key)
-                : streamUrl(view.target, view.headers);
+        if (!view) return '';
+        if (view.drm && view.drm.key) return cencUrl(view.target, view.headers, view.drm.key);
+        var headers = view.headers || {};
+        var engine = pickEngine(view.target);
+        var needProxy = Object.keys(headers).length > 0
+                || engine === 'hls' || engine === 'flv' || engine === 'mpegts' || engine === 'auto';
+        return needProxy ? streamUrl(view.target, view.headers) : view.target;
     }
 
     var probeCache = {};
@@ -595,13 +605,14 @@
     function probeTarget(target, headers) {
         var key = (target || '') + '|' + JSON.stringify(headers || {});
         if (probeCache[key]) return Promise.resolve(probeCache[key]);
-        var guess = { supported: true, container: 'unknown', codec: 'unknown', hint: '' };
+        var guess = { supported: true, container: 'unknown', codec: 'unknown', live: true, hint: '' };
         var call = request('/webplayer/probe', { u: target, h: JSON.stringify(headers || {}) })
                 .then(function (data) {
                     var info = {
                         supported: data.supported !== false,
                         container: data.container || 'unknown',
                         codec: data.codec || 'unknown',
+                        live: data.live !== false,
                         hint: data.hint || ''
                     };
                     probeCache[key] = info;
@@ -672,15 +683,28 @@
         state.engine = hls;
     }
 
-    function playFlv(url) {
-        var player = window.flvjs.createPlayer({ type: 'flv', url: url, isLive: false }, {
-            enableWorker: true, stashInitialSize: 128, autoCleanupSourceBuffer: true
+    /**
+     * FLV：直播流必须用直播模式。上游直播 FLV 是 chunked、没有 Content-Length 也不认 Range，
+     * 用静态模式时 flv.js 会按 Range 请求去等文件长度，拉一小段就停。
+     * 直播与否由服务端 /webplayer/probe 判定（live），探测失败按直播处理。
+     */
+    function playFlv(url, retried) {
+        var live = retried ? true : !(state.lastProbe && state.lastProbe.live === false);
+        var player = window.flvjs.createPlayer({ type: 'flv', url: url, isLive: live }, {
+            enableWorker: true, autoCleanupSourceBuffer: true, stashInitialSize: live ? 384 : 128
         });
         player.attachMediaElement(el.video);
         player.load();
         player.on(window.flvjs.Events.ERROR, function (type, detail) {
-            log('flv error', type, detail);
-            failPlay('FLV 播放失败（' + detail + '），可能是 H.265 编码，请换一条线路。');
+            log('flv error', type, detail, 'live=' + live);
+            if (!live && !retried) {
+                destroyEngine();
+                playFlv(url, true);
+                return;
+            }
+            failPlay(live
+                    ? 'FLV 直播流起播失败（' + detail + '），请换一条线路。'
+                    : 'FLV 播放失败（' + detail + '），可能是 H.265 编码，请换一条线路。');
         });
         state.engine = player;
         playVideo();
