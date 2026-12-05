@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.smb.SmbClient;
 import com.fongmi.android.tv.smb.SmbCredentialStore;
 import com.fongmi.android.tv.smb.SmbPlaybackProxy;
@@ -248,6 +249,16 @@ public class WebPlayerApi implements Process {
         String headers = session.getParms().get("h");
         // 本地文件：网页端传的是 /webplayer/file?path=...，直接读盘判容器/编码，
         // 既不用带令牌回环请求自己（那样必 403，探测永远"未知"），也不会多一层网络。
+        if (!TextUtils.isEmpty(target) && target.startsWith("/file/")) {
+            String path = new java.io.File(com.github.catvod.utils.Path.root(), target.substring(6)).getAbsolutePath();
+            String key = "file|" + path;
+            Object[] cached = PROBE_CACHE.get(key);
+            if (cached != null && System.currentTimeMillis() - (Long) cached[1] < PROBE_TTL) return json((String) cached[0]);
+            String body = probeLocalFile(path);
+            PROBE_CACHE.put(key, new Object[]{body, System.currentTimeMillis()});
+            if (PROBE_CACHE.size() > 200) PROBE_CACHE.clear();
+            return json(body);
+        }
         if (!TextUtils.isEmpty(target) && target.startsWith("/webplayer/file")) {
             String path = queryParamOf(target, "path");
             if (TextUtils.isEmpty(path)) return json(probeJson("unknown", "unknown", true, false, ""));
@@ -508,6 +519,32 @@ public class WebPlayerApi implements Process {
      * 本地文件：只允许浏览外部存储根目录以内，防止越权读别的目录。
      * 目录项带 dir / playable 标记，前端按后缀决定能否直接播。
      */
+    /**
+     * 和首页「推送」选文件同一个地址格式：<局域网地址>/file/<相对共享根路径>。
+     * 外部播放器认这种带文件名后缀的路径；不要把绝对路径塞进 /webplayer/file 的查询参数。
+     */
+    private String lanFileUrl(java.io.File file) {
+        try {
+            java.io.File root = com.github.catvod.utils.Path.root();
+            String rootPath = root.getCanonicalPath();
+            String canonical = file.getCanonicalPath();
+            if (!canonical.startsWith(rootPath + java.io.File.separator)) return "";
+            String relative = canonical.substring(rootPath.length());
+            StringBuilder encoded = new StringBuilder();
+            for (String segment : relative.split("/")) {
+                if (segment.isEmpty()) continue;
+                encoded.append("/").append(URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20"));
+            }
+            String base = Server.get().getAddress(false);
+            if (TextUtils.isEmpty(base) || base.contains(":-1") || base.contains("://:")) base = Server.get().getAddress(true);
+            if (TextUtils.isEmpty(base) || base.contains(":-1") || base.contains("://:")) return "";
+            return base.replaceAll("/+$", "") + "/file" + encoded;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "lan file url failed: %s", e.getMessage());
+            return "";
+        }
+    }
+
     private String fileJson(String path) {
         try {
             java.io.File root = android.os.Environment.getExternalStorageDirectory();
@@ -531,6 +568,7 @@ public class WebPlayerApi implements Process {
                     item.addProperty("path", f.getAbsolutePath());
                     item.addProperty("dir", f.isDirectory());
                     item.addProperty("playable", !f.isDirectory() && playable(f.getName()));
+                    if (!f.isDirectory()) item.addProperty("lan", lanFileUrl(f));
                     items.add(item);
                 }
             }

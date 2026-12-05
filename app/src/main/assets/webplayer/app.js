@@ -738,11 +738,12 @@
         }).finally(function () { busy(false); });
     }
 
-    /** 本地文件走 /webplayer/file（手机端 Range 透传），浏览器直接读。 */
+    /**
+     * 本地文件用和首页「推送」一致的地址格式：http://手机:端口/file/<相对共享根路径>。
+     * 这种地址外部播放器才认；/webplayer/file?path=<绝对路径> 会被当成音乐或直接拒播。
+     */
     function playLocal(item) {
-        // 路径里带文件名后缀：本机播放器很多按 URL 后缀判类型，
-        // /webplayer/file?path=... 这种没有后缀的会被当成音乐。
-        var target = withToken('/webplayer/file/' + encodeURIComponent(item.name || 'file.mp4')
+        var target = item.lan || withToken('/webplayer/file/' + encodeURIComponent(item.name || 'file.mp4')
                 + '?path=' + encodeURIComponent(item.path));
         var view = {
             view: 'play', item: null, index: 0,
