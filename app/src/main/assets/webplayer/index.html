@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>webhtv网页播放器</title>
-<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612051608">
+<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612060320">
 </head>
 <body>
 <div id="app">
@@ -13,6 +13,9 @@
         <button id="btnLive" class="ghost" title="直播频道">直播</button>
         <button id="btnFile" class="ghost" title="手机本地视频">本地</button>
         <button id="btnSmb" class="ghost" title="SMB 共享">SMB</button>
+        <button id="btnHistory" class="ghost" title="播放历史">历史</button>
+        <button id="btnFavorites" class="ghost" title="我的收藏">收藏</button>
+        <button id="btnSettings" class="ghost" title="网页播放器设置">设置</button>
         <div id="sitePick" class="site-pick">
             <button id="siteBtn" class="ghost site-btn" title="切换站点（可输入拼音或汉字筛选）">
                 <span id="siteLabel">站点</span><span class="caret">▾</span>
@@ -31,6 +34,12 @@
             <button type="submit" class="ghost">搜索</button>
         </form>
     </header>
+
+    <div id="searchFilters" class="search-filters" hidden>
+        <button class="chip on" data-scope="all" type="button">全部</button>
+        <button class="chip" data-scope="current" type="button">当前源</button>
+        <button class="chip" data-scope="tag" type="button">标签</button>
+    </div>
 
     <div id="banner" class="banner" hidden></div>
 
@@ -66,8 +75,9 @@
                     <span id="timeLabel" class="time-label">0:00 / 0:00</span>
                 </div>
                 <div class="ctrl-row">
-                    <button id="btnPrev" class="ghost" type="button">上一集</button>
                     <button id="btnPlay" class="primary" type="button">播放</button>
+                    <button id="btnEpisodes" class="ghost" type="button">选集</button>
+                    <button id="btnPrev" class="ghost" type="button">上一集</button>
                     <button id="btnNext" class="ghost" type="button">下一集</button>
                     <select id="speedSelect" class="speed-select" title="播放速度">
                         <option value="0.5">0.5×</option>
@@ -78,10 +88,9 @@
                         <option value="2">2×</option>
                         <option value="3">3×</option>
                     </select>
-                    <button id="btnRotate" class="ghost" type="button" title="全屏时手动切换横竖屏">旋转</button>
                     <button id="btnFull" class="ghost" type="button">全屏</button>
-                    <button id="btnOsd" class="ghost" type="button">屏显常驻</button>
                     <button id="btnLink" class="ghost" type="button">链接</button>
+                    <button id="btnRotate" class="ghost" type="button" title="全屏时手动切换横竖屏">旋转</button>
                 </div>
             </div>
             <div id="linkBox" class="link-box" hidden>
@@ -94,6 +103,10 @@
                 <div class="fallback-actions">
                     <button id="linkCopy" class="primary" type="button">复制地址</button>
                 </div>
+            </div>
+            <div id="episodeSheet" class="episode-sheet" hidden>
+                <div class="episode-sheet-head"><span id="epSheetTitle">选集</span><button id="epSheetClose" class="ghost" type="button">关闭</button></div>
+                <div id="epSheetList" class="episode-sheet-list"></div>
             </div>
             <div id="gestureHud" class="gesture-hud" hidden></div>
             <div id="playerTip" class="player-tip" hidden></div>
@@ -113,11 +126,25 @@
         <div id="episodes" class="episodes"></div>
     </div>
 
+    <div id="settingsBox" class="settings-box" hidden>
+        <div class="link-head"><span>网页播放器设置</span><button id="settingsClose" class="ghost" type="button">关闭</button></div>
+        <label class="settings-row"><input id="setAutoFull" type="checkbox"> 播放时自动全屏</label>
+        <div class="settings-title">屏显项（多选，播放时一直显示）</div>
+        <label class="settings-row"><input id="setOsdRes" type="checkbox"> 分辨率</label>
+        <label class="settings-row"><input id="setOsdTime" type="checkbox"> 时间</label>
+        <label class="settings-row"><input id="setOsdProgress" type="checkbox"> 进度（仅点播）</label>
+        <div class="settings-title">播放按钮（勾选显示，用箭头排序）</div>
+        <div id="setPlayButtons" class="settings-list"></div>
+        <div class="settings-title">首页按钮（勾选显示，用箭头排序；设置不可隐藏）</div>
+        <div id="setHomeButtons" class="settings-list"></div>
+        <button id="settingsReset" class="ghost" type="button">恢复默认</button>
+    </div>
+
     <div id="loading" class="loading" hidden>加载中…</div>
 </div>
 <script src="/webplayer/assets/hls.min.js"></script>
 <script src="/webplayer/assets/flv.min.js"></script>
 <script src="/webplayer/assets/mpegts.js"></script>
-<script src="/webplayer/assets/app.js?v=202612051608"></script>
+<script src="/webplayer/assets/app.js?v=202612060610"></script>
 </body>
 </html>

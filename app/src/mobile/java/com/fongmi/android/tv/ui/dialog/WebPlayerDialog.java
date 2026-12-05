@@ -5,7 +5,9 @@ import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -84,6 +86,8 @@ public final class WebPlayerDialog {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             root.addView(buttonRow(), new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(tokenRow(), new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             dialog = new MaterialAlertDialogBuilder(activity)
                     .setTitle(R.string.web_player_title)
@@ -116,6 +120,86 @@ public final class WebPlayerDialog {
             regen.setOnClickListener(v -> regenerate());
             row.addView(regen, params);
             return row;
+        }
+
+        private View tokenRow() {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            params.topMargin = dp(2);
+            Button custom = new Button(activity);
+            custom.setAllCaps(false);
+            custom.setText(R.string.web_player_token_custom);
+            custom.setSingleLine(true);
+            custom.setOnClickListener(v -> editToken());
+            row.addView(custom, params);
+            Button auto = new Button(activity);
+            auto.setAllCaps(false);
+            auto.setText(R.string.web_player_token_auto);
+            auto.setSingleLine(true);
+            auto.setOnClickListener(v -> autoToken());
+            row.addView(auto, params);
+            return row;
+        }
+
+        private void editToken() {
+            EditText input = new EditText(activity);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT);
+            input.setHint(R.string.web_player_token_hint);
+            input.setText(WebPlayerToken.get());
+            new MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.web_player_token_custom)
+                    .setView(input)
+                    .setPositiveButton(R.string.dialog_positive, (d, w) -> {
+                        String error = WebPlayerToken.set(input.getText() == null ? "" : input.getText().toString());
+                        if (!TextUtils.isEmpty(error)) {
+                            Notify.show(error);
+                            return;
+                        }
+                        Notify.show(R.string.web_player_token_done);
+                        refresh();
+                        restartForToken();
+                    })
+                    .setNegativeButton(R.string.dialog_negative, null)
+                    .show();
+        }
+
+        private void autoToken() {
+            EditText input = new EditText(activity);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setHint(R.string.web_player_token_length_hint);
+            input.setText("16");
+            new MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.web_player_token_auto)
+                    .setView(input)
+                    .setPositiveButton(R.string.dialog_positive, (d, w) -> {
+                        int length;
+                        try {
+                            length = Integer.parseInt(input.getText().toString().trim());
+                        } catch (Throwable e) {
+                            Notify.show(R.string.web_player_token_length_error);
+                            return;
+                        }
+                        String token = WebPlayerToken.generate(length);
+                        if (TextUtils.isEmpty(token)) {
+                            Notify.show(R.string.web_player_no_server);
+                            return;
+                        }
+                        Notify.show(R.string.web_player_token_done);
+                        refresh();
+                        restartForToken();
+                    })
+                    .setNegativeButton(R.string.dialog_negative, null)
+                    .show();
+        }
+
+        private void restartForToken() {
+            // 通知里挂的是旧链接，开着服务时重启一次让状态栏和浏览器链接都换成新令牌。
+            if (WebPlayerState.isEnabled()) WebPlayerService.start(activity);
         }
 
         /** 开关显示以「服务真的在跑」为准：进程被杀后偏好里还留着 true，不能据此显示"已开启"。 */
@@ -176,8 +260,7 @@ public final class WebPlayerDialog {
                 }
                 Notify.show(R.string.web_player_regen_done);
                 refresh();
-                // 通知里显示的是旧链接，开着服务时重启一次让通知换成新地址。
-                if (WebPlayerState.isEnabled()) WebPlayerService.start(activity);
+                restartForToken();
             } catch (Throwable e) {
                 SpiderDebug.log(TAG, "regenerate failed: %s", e.getMessage());
                 Notify.show(R.string.web_player_no_server);

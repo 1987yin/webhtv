@@ -20,7 +20,9 @@ import java.util.Locale;
 public final class WebPlayerToken {
 
     private static final String KEY = "web_player_token";
-    private static final int LENGTH = 16;
+    private static final int DEFAULT_LENGTH = 16;
+    private static final int MIN_LENGTH = 6;
+    private static final int MAX_LENGTH = 64;
 
     private WebPlayerToken() {
     }
@@ -40,13 +42,47 @@ public final class WebPlayerToken {
     /** 重新生成；旧令牌立即失效。 */
     public static synchronized String regenerate() {
         try {
-            String token = random();
-            Prefers.put(KEY, token);
-            SpiderDebug.log("webplayer", "token regenerated len=%s", token.length());
-            return token;
+            return generate(DEFAULT_LENGTH);
         } catch (Throwable e) {
             SpiderDebug.log("webplayer", "token regenerate failed: %s", e.getMessage());
             return "";
+        }
+    }
+
+    /** 按指定长度生成（6–64），生成后立即生效。 */
+    public static synchronized String generate(int length) {
+        try {
+            int len = Math.max(MIN_LENGTH, Math.min(MAX_LENGTH, length));
+            String token = random(len);
+            Prefers.put(KEY, token);
+            SpiderDebug.log("webplayer", "token generated len=%s", token.length());
+            return token;
+        } catch (Throwable e) {
+            SpiderDebug.log("webplayer", "token generate failed: %s", e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 手动设置令牌：只允许 URL 安全的字母、数字、下划线和短横线，长度 6–64。
+     * 返回空串表示成功，否则返回给用户看的错误原因。
+     */
+    public static synchronized String set(String value) {
+        String token = value == null ? "" : value.trim();
+        if (token.length() < MIN_LENGTH || token.length() > MAX_LENGTH) {
+            return "长度需要 " + MIN_LENGTH + "–" + MAX_LENGTH + " 位";
+        }
+        for (int i = 0; i < token.length(); i++) {
+            char c = token.charAt(i);
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-';
+            if (!ok) return "只能使用字母、数字、下划线和短横线";
+        }
+        try {
+            Prefers.put(KEY, token);
+            SpiderDebug.log("webplayer", "token set len=%s", token.length());
+            return "";
+        } catch (Throwable e) {
+            return "保存失败：" + e.getMessage();
         }
     }
 
@@ -73,11 +109,11 @@ public final class WebPlayerToken {
 
     private static boolean isValid(String token) {
         if (TextUtils.isEmpty(token)) return false;
-        if (token.length() != LENGTH) return false;
+        if (token.length() < MIN_LENGTH || token.length() > MAX_LENGTH) return false;
         for (int i = 0; i < token.length(); i++) {
             char c = token.charAt(i);
-            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            if (!hex) return false;
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-';
+            if (!ok) return false;
         }
         return true;
     }
@@ -90,11 +126,11 @@ public final class WebPlayerToken {
         return diff == 0;
     }
 
-    private static String random() {
-        byte[] bytes = new byte[LENGTH / 2];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder builder = new StringBuilder(LENGTH);
-        for (byte b : bytes) builder.append(String.format(Locale.US, "%02x", b));
+    private static String random(int length) {
+        final String alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        StringBuilder builder = new StringBuilder(length);
+        SecureRandom random = new SecureRandom();
+        for (int i = 0; i < length; i++) builder.append(alphabet.charAt(random.nextInt(alphabet.length())));
         return builder.toString();
     }
 

@@ -118,7 +118,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
     position: fixed;
     left: 12px;
     right: 12px;
-    top: 56px;
+    bottom: 64px;
     z-index: 40;
     margin: 0;
     padding: 9px 12px;
@@ -253,8 +253,8 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .gesture-hud {
     position: absolute;
     left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+    bottom: 96px;
+    transform: translateX(-50%);
     padding: 10px 16px;
     border-radius: 10px;
     background: rgba(0, 0, 0, .72);
@@ -299,7 +299,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .ctrl-row button { padding: 6px 12px; }
 .ctrl-row .primary { background: var(--accent); }
 
-.player-tip { padding: 16px; color: #ffd7d7; font-size: 13px; text-align: center; white-space: pre-wrap; word-break: break-all; }
+.player-tip { position: absolute; left: 12px; right: 12px; bottom: 80px; padding: 16px; color: #ffd7d7; font-size: 13px; text-align: center; white-space: pre-wrap; word-break: break-all; }
 
 /* 浏览器解不了的格式（MKV/HEVC）：不再黑屏，直接给"交给本机播放器"的出口 */
 .fallback {
@@ -340,3 +340,18 @@ select:focus, input:focus { border-color: var(--accent-on); }
     white-space: nowrap;
     font-size: 13px;
 }
+
+.search-filters { display: flex; gap: 8px; padding: 6px 12px 2px; flex-wrap: wrap; }
+.episode-sheet { position: absolute; right: 12px; bottom: 74px; z-index: 31; width: min(92%, 560px); max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 12px; background: rgba(10,14,22,.95); border: 1px solid rgba(255,255,255,.14); }
+.episode-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #dbe3ef; }
+.episode-sheet-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60; width: min(94%, 620px); max-height: 84vh; overflow: auto; padding: 14px 16px; border-radius: 12px; background: rgba(10,14,22,.97); border: 1px solid rgba(255,255,255,.16); color: #dbe3ef; }
+.settings-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+.settings-title { margin: 14px 0 6px; color: #9fb3c8; font-size: 12px; }
+.settings-list { display: flex; flex-direction: column; gap: 6px; }
+.settings-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.settings-item button { padding: 3px 8px; }
+.card { position: relative; }
+.card-name { margin: 8px 0 0; font-size: 13px; color: #dbe3ef; }
+.card-remark { margin: 2px 0 0; font-size: 11px; color: var(--dim); }
+.card-del { position: absolute; right: 6px; top: 6px; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.66); color: #ffd7d7; font-size: 11px; }

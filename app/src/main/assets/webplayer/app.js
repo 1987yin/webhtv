@@ -8,17 +8,26 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
+        engine: null, group: null, index: 0, item: null, liveCtx: null, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
-        rotateDeg: 0
+        rotateDeg: 0,
+        searchScope: 'all'
     };
+    var SETTINGS_KEY = 'webplayer.settings';
+    var settings = null;
 
     var el = {
+        btnHome: document.getElementById('btnHome'),
         btnLive: document.getElementById('btnLive'),
         btnFile: document.getElementById('btnFile'),
         btnSmb: document.getElementById('btnSmb'),
+        btnHistory: document.getElementById('btnHistory'),
+        btnFavorites: document.getElementById('btnFavorites'),
+        btnSettings: document.getElementById('btnSettings'),
+        searchFilters: document.getElementById('searchFilters'),
+        settingsBox: document.getElementById('settingsBox'),
         sitePick: document.getElementById('sitePick'),
         siteBtn: document.getElementById('siteBtn'),
         siteLabel: document.getElementById('siteLabel'),
@@ -61,8 +70,11 @@
         btnNext: document.getElementById('btnNext'),
         btnFull: document.getElementById('btnFull'),
         btnRotate: document.getElementById('btnRotate'),
-        btnOsd: document.getElementById('btnOsd'),
         btnLink: document.getElementById('btnLink'),
+        btnEpisodes: document.getElementById('btnEpisodes'),
+        episodeSheet: document.getElementById('episodeSheet'),
+        epSheetList: document.getElementById('epSheetList'),
+        epSheetTitle: document.getElementById('epSheetTitle'),
         fallback: document.getElementById('fallback'),
         fallbackText: document.getElementById('fallbackText'),
         fallbackUrl: document.getElementById('fallbackUrl'),
@@ -125,7 +137,218 @@
         } else if (view.view === 'smb') {
             closePlayer();
             renderSmb(view);
+        } else if (view.view === 'library') {
+            renderLibrary(view);
         }
+    }
+
+    /* ---------------- 设置与本地库 ---------------- */
+
+    function defaultSettings() {
+        return {
+            autoFullscreen: true,
+            osd: { res: true, time: true, progress: true },
+            playOrder: ['play', 'episodes', 'prev', 'next', 'speed', 'full', 'link', 'rotate'],
+            playHidden: [],
+            homeOrder: ['home', 'live', 'file', 'smb', 'history', 'favorites', 'site'],
+            homeHidden: []
+        };
+    }
+
+    function loadSettings() {
+        var saved = {};
+        try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch (e) { }
+        settings = defaultSettings();
+        for (var k in settings) if (saved[k] !== undefined) settings[k] = saved[k];
+        // 旧版本保存过 osdAlways 与控制栏「屏显」项，升级后统一迁到三项多选，避免按钮残留。
+        settings.osd = { res: true, time: true, progress: true };
+        if (saved.osd && typeof saved.osd === 'object') {
+            ['res', 'time', 'progress'].forEach(function (key) {
+                if (saved.osd[key] !== undefined) settings.osd[key] = !!saved.osd[key];
+            });
+        }
+        if (!settings.playOrder || !settings.playOrder.length) settings.playOrder = defaultSettings().playOrder;
+        settings.playOrder = settings.playOrder.filter(function (key) { return key !== 'osd'; });
+        settings.playHidden = (settings.playHidden || []).filter(function (key) { return key !== 'osd'; });
+        if (!settings.homeOrder || !settings.homeOrder.length) settings.homeOrder = defaultSettings().homeOrder;
+        applyLayout();
+    }
+
+    function saveSettings() {
+        try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { }
+        applyLayout();
+    }
+
+    var HOME_BUTTONS = { home: 'btnHome', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick' };
+    var PLAY_BUTTONS = { play: 'btnPlay', episodes: 'btnEpisodes', prev: 'btnPrev', next: 'btnNext', speed: 'speedSelect', full: 'btnFull', link: 'btnLink', rotate: 'btnRotate' };
+
+    function applyLayout() {
+        var i, key, node;
+        for (i = 0; i < settings.homeOrder.length; i++) {
+            key = settings.homeOrder[i];
+            node = document.getElementById(HOME_BUTTONS[key]);
+            if (!node) continue;
+            node.style.order = String(i);
+            node.style.display = settings.homeHidden.indexOf(key) >= 0 ? 'none' : '';
+        }
+        for (i = 0; i < settings.playOrder.length; i++) {
+            key = settings.playOrder[i];
+            node = document.getElementById(PLAY_BUTTONS[key]);
+            if (!node) continue;
+            node.style.order = String(i);
+            node.style.display = settings.playHidden.indexOf(key) >= 0 ? 'none' : '';
+        }
+        el.btnSettings.style.order = '99';
+        el.btnSettings.style.display = '';
+        el.btnRotate.style.order = String(settings.playOrder.length);
+    }
+
+    function settingsList(container, labels, order, hidden, onChange) {
+        container.innerHTML = '';
+        order.forEach(function (key, index) {
+            var row = document.createElement('div');
+            row.className = 'settings-item';
+            var label = document.createElement('label');
+            label.style.flex = '1';
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = hidden.indexOf(key) < 0;
+            box.onchange = function () {
+                var at = hidden.indexOf(key);
+                if (box.checked && at >= 0) hidden.splice(at, 1);
+                if (!box.checked && at < 0) hidden.push(key);
+                onChange();
+            };
+            label.appendChild(box);
+            label.appendChild(document.createTextNode(' ' + labels[key]));
+            row.appendChild(label);
+            var up = document.createElement('button');
+            up.className = 'ghost'; up.type = 'button'; up.textContent = '↑'; up.disabled = index === 0;
+            up.onclick = function () { if (index > 0) { order.splice(index, 1); order.splice(index - 1, 0, key); onChange(); } };
+            var down = document.createElement('button');
+            down.className = 'ghost'; down.type = 'button'; down.textContent = '↓'; down.disabled = index === order.length - 1;
+            down.onclick = function () { if (index < order.length - 1) { order.splice(index, 1); order.splice(index + 1, 0, key); onChange(); } };
+            row.appendChild(up); row.appendChild(down);
+            container.appendChild(row);
+        });
+    }
+
+    function openSettings() {
+        if (!settings) loadSettings();
+        el.settingsBox.hidden = false;
+        document.getElementById('setAutoFull').checked = !!settings.autoFullscreen;
+        document.getElementById('setOsdRes').checked = !!settings.osd.res;
+        document.getElementById('setOsdTime').checked = !!settings.osd.time;
+        document.getElementById('setOsdProgress').checked = !!settings.osd.progress;
+        var playLabels = { play: '播放/暂停', episodes: '选集', prev: '上一集', next: '下一集', speed: '倍速', full: '全屏', link: '链接', rotate: '旋转' };
+        var homeLabels = { home: '首页', live: '直播', file: '本地', smb: 'SMB', history: '历史', favorites: '收藏', site: '站点' };
+        var rebuild = function () {
+            settingsList(document.getElementById('setPlayButtons'), playLabels, settings.playOrder, settings.playHidden, function () { saveSettings(); rebuild(); });
+            settingsList(document.getElementById('setHomeButtons'), homeLabels, settings.homeOrder, settings.homeHidden, function () { saveSettings(); rebuild(); });
+        };
+        rebuild();
+    }
+
+    function libraryItems(kind) {
+        try {
+            var list = JSON.parse(localStorage.getItem('webplayer.' + kind) || '[]');
+            return Array.isArray(list) ? list : [];
+        } catch (e) { return []; }
+    }
+
+    function saveLibrary(kind, list, callback) {
+        try { localStorage.setItem('webplayer.' + kind, JSON.stringify(list || [])); } catch (e) { }
+        if (callback) callback();
+    }
+
+    function itemRecord(item) {
+        if (!item || !item.vod_id) return null;
+        return {
+            vod_id: item.vod_id, vod_name: item.vod_name || '', vod_pic: item.vod_pic || '',
+            vod_remarks: item.vod_remarks || '', type_name: item.type_name || '', __site: item.__site || state.site,
+            time: Date.now()
+        };
+    }
+
+    function rememberHistory(item) {
+        var record = itemRecord(item);
+        if (!record) return;
+        var list = libraryItems('history').filter(function (one) { return !(one.vod_id === record.vod_id && one.__site === record.__site); });
+        list.unshift(record);
+        saveLibrary('history', list.slice(0, 200));
+    }
+
+    function isFavorite(item) {
+        var record = itemRecord(item);
+        if (!record) return false;
+        return libraryItems('favorites').some(function (one) { return one.vod_id === record.vod_id && one.__site === record.__site; });
+    }
+
+    function toggleFavorite(item) {
+        var record = itemRecord(item);
+        if (!record) return false;
+        var list = libraryItems('favorites');
+        var index = -1;
+        list.forEach(function (one, i) { if (one.vod_id === record.vod_id && one.__site === record.__site) index = i; });
+        if (index >= 0) list.splice(index, 1); else list.unshift(record);
+        saveLibrary('favorites', list);
+        return index < 0;
+    }
+
+    function openLibrary(kind) {
+        var list = libraryItems(kind);
+        if (!list.length) { showBanner(kind === 'history' ? '还没有播放历史' : '还没有收藏'); return; }
+        pushView({ view: 'library', kind: kind, items: list });
+        applyView();
+    }
+
+    function renderLibrary(view) {
+        closePlayer();
+        el.detail.hidden = true;
+        el.pager.hidden = true;
+        el.cats.hidden = false;
+        el.grid.hidden = false;
+        el.cats.innerHTML = '';
+        var clear = document.createElement('button');
+        clear.className = 'chip';
+        clear.textContent = view.kind === 'history' ? '清空历史' : '清空收藏';
+        clear.onclick = function () {
+            if (!window.confirm(clear.textContent + '？')) return;
+            saveLibrary(view.kind, [], function () { showBanner('已清空'); history.back(); });
+        };
+        el.cats.appendChild(clear);
+        el.grid.className = 'grid';
+        el.grid.innerHTML = '';
+        view.items.forEach(function (item, index) {
+            var card = document.createElement('div');
+            card.className = 'card';
+            if (item.vod_pic) {
+                var img = document.createElement('img');
+                img.src = imgUrl(item.vod_pic);
+                card.appendChild(img);
+            }
+            var name = document.createElement('p');
+            name.className = 'card-name';
+            name.textContent = item.vod_name || '未命名';
+            card.appendChild(name);
+            var remark = document.createElement('p');
+            remark.className = 'card-remark';
+            remark.textContent = item.vod_remarks || item.type_name || '';
+            card.appendChild(remark);
+            card.onclick = function () { openDetail(item.vod_id, item.__site); };
+            var del = document.createElement('button');
+            del.className = 'card-del';
+            del.textContent = '删除';
+            del.onclick = function (ev) {
+                ev.stopPropagation();
+                var list = libraryItems(view.kind).filter(function (one) { return !(one.vod_id === item.vod_id && one.__site === item.__site); });
+                saveLibrary(view.kind, list);
+                view.items = list;
+                if (!list.length) history.back(); else renderLibrary(view);
+            };
+            card.appendChild(del);
+            el.grid.appendChild(card);
+        });
     }
 
     /* ---------------- 基础工具 ---------------- */
@@ -468,6 +691,16 @@
         content.className = 'detail-content';
         content.textContent = item.vod_content || item.vod_remarks || '';
         info.appendChild(content);
+        var fav = document.createElement('button');
+        fav.className = 'ghost';
+        fav.type = 'button';
+        fav.textContent = isFavorite(item) ? '★ 已收藏' : '☆ 收藏';
+        fav.onclick = function () {
+            var added = toggleFavorite(item);
+            fav.textContent = added ? '★ 已收藏' : '☆ 收藏';
+            showBanner(added ? '已加入收藏' : '已取消收藏');
+        };
+        info.appendChild(fav);
         head.appendChild(info);
         el.detail.appendChild(head);
 
@@ -593,8 +826,10 @@
                 view: 'play', item: item, group: group, index: index, ep: ep,
                 target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || ''
             };
+            rememberHistory(item);
             pushView(view);
             openPlayerFrom(view);
+            if (settings && settings.autoFullscreen) autoFullscreen();
         }).catch(function (e) {
             tip(e.message || '播放失败');
         }).finally(function () { busy(false); });
@@ -626,28 +861,55 @@
         state.group = view.group;
         state.index = view.index;
         state.item = view.item;
+        state.liveCtx = view.liveCtx || null;
+        applyOsdItems();
         renderPlayerEpisodes();
         startVideo(view);
     }
 
     function renderPlayerEpisodes() {
         el.episodes.innerHTML = '';
-        var group = state.group;
-        if (!group) return;
-        group.episodes.forEach(function (ep, i) {
+        var live = !!state.liveCtx;
+        var list = live ? liveChannels(state.liveCtx) : (state.group ? state.group.episodes : []);
+        if (!list.length) return;
+        list.forEach(function (ep, i) {
             var button = document.createElement('button');
             button.className = 'chip' + (i === state.index ? ' on' : '');
             button.textContent = ep.name;
             button.onclick = function () { switchEpisode(i); };
             el.episodes.appendChild(button);
         });
+        el.btnPrev.textContent = live ? '频道-' : '上一集';
+        el.btnNext.textContent = live ? '频道+' : '下一集';
+        el.btnEpisodes.textContent = live ? '选频道' : '选集';
         el.btnPrev.disabled = state.index <= 0;
-        el.btnNext.disabled = state.index >= group.episodes.length - 1;
+        el.btnNext.disabled = state.index >= list.length - 1;
+        renderEpisodeSheet();
+    }
+
+    function renderEpisodeSheet() {
+        if (!el.episodeSheet || el.episodeSheet.hidden) return;
+        var live = !!state.liveCtx;
+        var list = live ? liveChannels(state.liveCtx) : (state.group ? state.group.episodes : []);
+        if (el.epSheetTitle) el.epSheetTitle.textContent = live ? '选频道' : '选集';
+        el.epSheetList.innerHTML = '';
+        list.forEach(function (ep, i) {
+            var button = document.createElement('button');
+            button.className = 'chip' + (i === state.index ? ' on' : '');
+            button.textContent = ep.name;
+            button.onclick = function () { switchEpisode(i); };
+            el.epSheetList.appendChild(button);
+        });
     }
 
     function switchEpisode(index) {
         var view = stack[stack.length - 1];
         if (!view || view.view !== 'play') return;
+        if (view.liveCtx) {
+            var channels = liveChannels(view.liveCtx);
+            if (index >= 0 && index < channels.length) playLiveChannel(view.liveCtx, index, view);
+            return;
+        }
         var item = view.item;
         var group = view.group;
         if (index < 0 || index >= group.episodes.length) return;
@@ -669,8 +931,11 @@
             view.title = view.ep.name || '';
             state.index = index;
             el.playerTitle.textContent = view.title;
+            rememberHistory(item);
             renderPlayerEpisodes();
+            renderEpisodeSheet();
             startVideo(view);
+            if (settings && settings.autoFullscreen) autoFullscreen();
         }).catch(function (e) {
             showBanner(e.message || '切换失败');
         }).finally(function () { busy(false); });
@@ -698,7 +963,7 @@
      * 让后端截出真正的媒体直链（带 Cookie/Referer）再交给网页播放器；
      * 解析不出来才退回“直接在浏览器打开这个网页”。
      */
-    function openWebChannel(channel) {
+    function openWebChannel(channel, liveCtx, replaceView) {
         var real = String(channel.url || '').replace(/^webview:\/\//i, '');
         if (!/^https?:\/\//i.test(real)) {
             showBanner('这个频道没有可直接打开的网页地址');
@@ -714,14 +979,14 @@
             }
             log('web resolved', String(data.target).substring(0, 80));
             var view = {
-                view: 'play', item: null, index: 0,
+                view: 'play', item: null, index: liveCtx ? (liveCtx.channelIndex || 0) : 0,
                 group: { flag: '', episodes: [{ name: channel.name, url: data.target }] },
                 ep: { name: channel.name, url: data.target },
-                target: data.target, headers: data.headers || {}, drm: null, title: channel.name
+                target: data.target, headers: data.headers || {}, drm: null, title: channel.name,
+                liveCtx: liveCtx ? { liveIndex: liveCtx.liveIndex, groupIndex: liveCtx.groupIndex, channelIndex: liveCtx.channelIndex } : null
             };
             hideBanner();
-            pushView(view);
-            applyView();
+            finishPlayerView(view, replaceView);
         }).catch(function (e) {
             openWebUrl(channel, real, e && e.message);
         });
@@ -782,32 +1047,61 @@
             el.grid.innerHTML = '<div class="empty">这个分组没有频道</div>';
             return;
         }
-        group.channels.forEach(function (channel) {
+        var ctx = { liveIndex: view.live || 0, groupIndex: view.group || 0 };
+        group.channels.forEach(function (channel, channelIndex) {
             var card = document.createElement('div');
             card.className = 'card text';
             card.textContent = channel.name;
-            card.onclick = function () { playChannel(channel); };
+            card.onclick = function () { playLiveChannel(ctx, channelIndex); };
             el.grid.appendChild(card);
         });
     }
 
-    /** 频道直接起播：ua/referer 交给代理补头，其余交给原有引擎流程。 */
-    function playChannel(channel) {
-        if (channel && (channel.web || /^webview:\/\//i.test(channel.url || ''))) return openWebChannel(channel);
+    /** 当前直播分组里的频道列表；播放页和频道浮层都用它，换频道不必退回列表。 */
+    function liveChannels(ctx) {
+        if (!ctx) return [];
+        var lives = state.lives || [];
+        var live = lives[Math.min(ctx.liveIndex || 0, Math.max(lives.length - 1, 0))];
+        if (!live) return [];
+        var groups = live.groups || [];
+        var group = groups[Math.min(ctx.groupIndex || 0, Math.max(groups.length - 1, 0))];
+        return group && group.channels ? group.channels : [];
+    }
+
+    /** 初始从直播列表点频道就压栈；播放中换频道只替换当前播放页，返回时仍回到原列表。 */
+    function finishPlayerView(view, replaceView) {
+        if (replaceView && topView() === replaceView) {
+            stack[stack.length - 1] = view;
+            openPlayerFrom(view);
+        } else {
+            pushView(view);
+            applyView();
+        }
+        if (settings && settings.autoFullscreen) autoFullscreen();
+    }
+
+    /** 频道起播：ua/referer 交给代理补头，其余交给原有引擎流程。 */
+    function playLiveChannel(ctx, channelIndex, replaceView) {
+        var channels = liveChannels(ctx);
+        var channel = channels[channelIndex];
+        if (!channel) return;
+        if (channel.web || /^webview:\/\//i.test(channel.url || '')) {
+            return openWebChannel(channel, { liveIndex: ctx.liveIndex, groupIndex: ctx.groupIndex, channelIndex: channelIndex }, replaceView);
+        }
         var headers = {};
         if (channel.ua) headers['User-Agent'] = channel.ua;
         if (channel.referer) headers['Referer'] = channel.referer;
         // 频道可能有多条线路：先播第一条，失败后由 retryLiveLine 顺序换下一条。
         var lines = (channel.urls && channel.urls.length) ? channel.urls.slice() : [channel.url];
         var view = {
-            view: 'play', item: null, index: 0,
+            view: 'play', item: null, index: channelIndex,
             group: { flag: '', episodes: [{ name: channel.name, url: lines[0] }] },
             ep: { name: channel.name, url: lines[0] },
             target: lines[0], headers: headers, drm: null, title: channel.name,
-            liveLines: lines, liveLine: 0
+            liveLines: lines, liveLine: 0,
+            liveCtx: { liveIndex: ctx.liveIndex, groupIndex: ctx.groupIndex, channelIndex: channelIndex }
         };
-        pushView(view);
-        applyView();
+        finishPlayerView(view, replaceView);
     }
 
     /** 直播换线：当前线路两条通路都失败后，自动试这个频道的下一条线路。 */
@@ -1446,7 +1740,19 @@
         try { el.video.playbackRate = state.speed || 1; } catch (e) { }
         var promise = el.video.play();
         if (promise && promise.catch) promise.catch(function () {
-            // 自动播放被浏览器拦下：保持暂停态，用户点「播放」即可。
+            // 异步解析（尤其 webview 直播）会丢掉用户手势，Chrome 拒绝带声音自动播放。
+            // 先静音起播保证出画面，再提示用户点画面开声音；不能让它落到 15 秒超时。
+            log('autoplay blocked, retry muted');
+            el.video.muted = true;
+            clearWatchdog();
+            state.engineStarted = true;
+            var retry = el.video.play();
+            if (retry && retry.then) retry.then(function () {
+                showBanner('浏览器拦截了自动播放，已静音起播；点画面开声音', true);
+            }).catch(function () {
+                showBanner('浏览器拦截了自动播放，点画面继续', true);
+            });
+            else showBanner('浏览器拦截了自动播放，点画面继续', true);
             updatePlayButton();
         });
         showCtrl();
@@ -1471,14 +1777,20 @@
         el.osdClock.textContent = now.getHours() + ':' + mm;
     }
 
-    function applyOsdMode() {
-        state.osdMode = localStorage.getItem('webplayer.osd') === 'always' ? 'always' : 'auto';
-        el.btnOsd.textContent = state.osdMode === 'always' ? '屏显常驻' : '屏显随控制';
+    /** 屏显三项（分辨率/时间/进度）独立多选，播放时始终显示，控制栏隐藏也不收起。 */
+    function applyOsdItems() {
+        var items = (settings && settings.osd) || {};
+        el.osdRes.hidden = !items.res;
+        el.osdClock.hidden = !items.time;
+        // 直播没有固定总时长，进度项只对点播生效；直播时即使勾选也不显示。
+        el.osdProgress.hidden = !items.progress || !!state.liveCtx;
+        el.osd.hidden = !settings || el.player.hidden || !el.playerTip.hidden
+                || !(items.res || items.time || (items.progress && !state.liveCtx));
     }
 
     function showCtrl() {
         el.ctrl.hidden = false;
-        if (state.osdMode !== 'always') el.osd.hidden = false;
+        applyOsdItems();
         if (hideTimer) clearTimeout(hideTimer);
         hideTimer = setTimeout(hideCtrl, 3000);
     }
@@ -1486,7 +1798,6 @@
     function hideCtrl() {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
         el.ctrl.hidden = true;
-        if (state.osdMode !== 'always') el.osd.hidden = true;
     }
 
     function updatePlayButton() {
@@ -1559,12 +1870,6 @@
     el.btnPrev.onclick = function () { switchEpisode(state.index - 1); };
     el.btnNext.onclick = function () { switchEpisode(state.index + 1); };
     el.btnFull.onclick = function () { toggleFullscreen(); };
-    el.btnOsd.onclick = function () {
-        state.osdMode = state.osdMode === 'always' ? 'auto' : 'always';
-        localStorage.setItem('webplayer.osd', state.osdMode);
-        applyOsdMode();
-        el.osd.hidden = state.osdMode === 'always' ? false : el.ctrl.hidden;
-    };
 
     function seekBy(delta) {
         var total = el.video.duration;
@@ -1576,6 +1881,16 @@
     }
 
     /** 视频是横是竖：以真实画面宽高为准，还没拿到元数据时按横屏处理。 */
+    function autoFullscreen() {
+        if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        try {
+            var stage = el.stage;
+            var request = stage.requestFullscreen || stage.webkitRequestFullscreen;
+            if (request) request.call(stage);
+            else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
+        } catch (e) { }
+    }
+
     function toggleFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) {
             (document.exitFullscreen || document.webkitExitFullscreen || function () { }).call(document);
@@ -1646,6 +1961,7 @@
     var pressTimer = null;
     var fastPlaying = false;
     var press = null;
+    var tapTimer = null;
     var lastTapAt = 0;
     var lastTapX = 0;
     var hudTimer = null;
@@ -1819,19 +2135,31 @@
             return;
         }
         if (current.mode === 'vertical') { hideHudSoon(); return; }
-        // 没形成手势：按点击处理（单击显隐、双击左右各 10 秒）
+        // 没形成手势：单击显隐控制栏（延迟 260ms 以区分双击），双击全屏/退出全屏。
+        if (el.video.muted) {
+            el.video.muted = false;
+            showBanner('声音已开启');
+        }
+        if (el.video.paused) {
+            var again = el.video.play();
+            if (again && again.catch) again.catch(function () { });
+        }
         var now = Date.now();
-        var half = el.stage.clientWidth / 2;
         var x = event ? event.clientX : current.x;
-        if (now - lastTapAt < 300 && Math.abs(x - lastTapX) < 80) {
-            seekBy(x < half ? -10 : 10);
+        if (now - lastTapAt < 300 && Math.abs(x - lastTapX) < 100) {
+            if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
             lastTapAt = 0;
+            toggleFullscreen();
             return;
         }
         lastTapAt = now;
         lastTapX = x;
-        if (el.ctrl.hidden) showCtrl(); else hideCtrl();
-        updateOsdProgress();
+        if (tapTimer) clearTimeout(tapTimer);
+        tapTimer = setTimeout(function () {
+            tapTimer = null;
+            if (el.ctrl.hidden) showCtrl(); else hideCtrl();
+            updateOsdProgress();
+        }, 260);
     }
 
     el.stage.addEventListener('pointerdown', beginPress);
@@ -1886,6 +2214,7 @@
         applyBrightness(1);
         applyVolume(1);
         el.gestureHud.hidden = true;
+        if (el.episodeSheet) el.episodeSheet.hidden = true;
         el.player.hidden = true;
         if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     }
@@ -2010,6 +2339,27 @@
         });
     }
 
+    /** 「接口」按钮：列出 App 里保存过的点播接口历史；「多仓」仍走仓库列表。 */
+    function showInterfaces() {
+        state.panelMode = 'source';
+        renderSourceRows('正在读取接口…', []);
+        api({ ac: 'interfaces' }).then(function (data) {
+            var rows = [{ name: '默认（跟随手机端当前源）', action: function () { applyInterface('', ''); } }];
+            (data.interfaces || []).forEach(function (item) {
+                rows.push({
+                    name: item.name || item.url,
+                    action: function () { applyInterface(item.url, item.name || item.url); }
+                });
+            });
+            if (rows.length === 1) rows.push({ name: 'App 里还没有保存过的接口', action: function () { } });
+            renderSourceRows('选择接口（最近使用）', rows);
+        }).catch(function (e) {
+            renderSourceRows('读取接口失败：' + (e && e.message ? e.message : ''), [
+                { name: '← 返回站点', action: function () { state.panelMode = 'site'; renderSiteList(''); } }
+            ]);
+        });
+    }
+
     function showDepots(repoIndex, repoName) {
         renderSourceRows('正在读取接口…', []);
         api({ ac: 'depots', repo: String(repoIndex) }).then(function (data) {
@@ -2101,7 +2451,7 @@
     };
     el.sitePanel.onclick = function (event) { event.stopPropagation(); };
     el.btnRotate.onclick = rotateManually;
-    el.sourceBtn.onclick = showRepos;
+    el.sourceBtn.onclick = showInterfaces;
     el.repoBtn.onclick = showRepos;
     el.siteFilter.oninput = function () {
         if (state.panelMode !== 'site') return;
@@ -2115,6 +2465,25 @@
         if (first) selectSite(first.key);
     };
     document.addEventListener('click', function () { if (!el.sitePanel.hidden) closeSitePanel(); });
+
+    el.btnHistory.onclick = function () { openLibrary('history'); };
+    el.btnFavorites.onclick = function () { openLibrary('favorites'); };
+    el.btnSettings.onclick = function () { openSettings(); };
+    document.getElementById('settingsClose').onclick = function () { el.settingsBox.hidden = true; };
+    document.getElementById('setAutoFull').onchange = function () { settings.autoFullscreen = this.checked; saveSettings(); };
+    document.getElementById('setOsdRes').onchange = function () { settings.osd.res = this.checked; saveSettings(); applyOsdItems(); };
+    document.getElementById('setOsdTime').onchange = function () { settings.osd.time = this.checked; saveSettings(); applyOsdItems(); };
+    document.getElementById('setOsdProgress').onchange = function () { settings.osd.progress = this.checked; saveSettings(); applyOsdItems(); };
+    document.getElementById('settingsReset').onclick = function () {
+        settings = defaultSettings();
+        saveSettings();
+        openSettings();
+    };
+    el.btnEpisodes.onclick = function () {
+        el.episodeSheet.hidden = !el.episodeSheet.hidden;
+        renderEpisodeSheet();
+    };
+    document.getElementById('epSheetClose').onclick = function () { el.episodeSheet.hidden = true; };
 
     state.speed = Number(localStorage.getItem('webplayer.speed')) || 1;
     state.brightness = 1;
@@ -2132,24 +2501,81 @@
         state.mode = 'search';
         state.keyword = word;
         state.folderName = '';
+        el.searchFilters.hidden = false;
         pushView({ view: 'list', mode: 'search', keyword: word, items: [], tid: '', site: state.site, page: 1 });
         el.pager.hidden = true;
         el.cats.hidden = true;
-        busy(true);
-        searchSite(state.site, word).then(function (list) {
-            if (list.length) {
-                decorate(list, state.site);
-                renderGrid(list, true);
-                return null;
-            }
-            return searchOthers(word);
-        }).catch(function (e) {
-            showBanner(e.message || '搜索失败');
-        }).finally(function () { busy(false); });
+        runSearch(word);
     };
 
-    function searchSite(siteKey, word) {
-        return api({ key: siteKey, wd: word, quick: 1, pg: 1 }).then(function (data) {
+    function runSearch(word) {
+        var view = topView();
+        if (view && view.view === 'list' && view.mode === 'search') {
+            view.keyword = word;
+            view.items = [];
+        }
+        busy(true);
+        hideBanner();
+        if (state.searchScope === 'current') {
+            return searchSite(state.site, word).then(function (list) {
+                decorate(list, state.site);
+                renderGrid(list, true);
+            }).catch(function (e) {
+                showBanner(e.message || '搜索失败');
+            }).finally(function () { busy(false); });
+        }
+        if (state.searchScope === 'tag') {
+            return searchSite(state.site, word, state.tid).then(function (list) {
+                decorate(list, state.site);
+                renderGrid(list, true);
+            }).catch(function (e) {
+                showBanner(e.message || '当前分类搜索失败');
+            }).finally(function () { busy(false); });
+        }
+        // 全部：当前源先出结果，再串行补搜其他可搜源，避免一次性并发压满手机端。
+        showBanner('正在搜索全部源…', true);
+        var merged = [];
+        var seen = {};
+        var chain = Promise.resolve();
+        var sources = [state.site].concat(state.sites.filter(function (site) {
+            return site.key !== state.site && Number(site.searchable) === 1;
+        }).map(function (site) { return site.key; }).slice(0, 7));
+        sources.forEach(function (siteKey) {
+            chain = chain.then(function () {
+                return searchSite(siteKey, word).then(function (list) {
+                    decorate(list, siteKey);
+                    list.forEach(function (one) {
+                        var id = siteKey + '|' + (one.vod_id || one.vod_name);
+                        if (seen[id]) return;
+                        seen[id] = true;
+                        merged.push(one);
+                    });
+                    renderGrid(merged, true);
+                    var v = topView();
+                    if (v && v.view === 'list' && v.mode === 'search') v.items = merged;
+                }).catch(function (e) { log('搜索源失败', siteKey, e && e.message); });
+            });
+        });
+        return chain.then(function () {
+            hideBanner();
+            if (!merged.length) showBanner('没有搜到结果');
+        }).finally(function () { busy(false); });
+    }
+
+    Array.prototype.forEach.call(el.searchFilters.querySelectorAll('button'), function (button) {
+        button.onclick = function () {
+            state.searchScope = button.getAttribute('data-scope') || 'all';
+            Array.prototype.forEach.call(el.searchFilters.querySelectorAll('button'), function (one) {
+                one.className = 'chip' + (one === button ? ' on' : '');
+            });
+            if (state.keyword && topView() && topView().mode === 'search') runSearch(state.keyword);
+        };
+    });
+
+    function searchSite(siteKey, word, tid) {
+        var params = { key: siteKey, wd: word, quick: 1, pg: 1 };
+        if (tid) params.t = tid;
+        return api(params).then(function (data) {
             return data.list || [];
         });
     }
@@ -2265,7 +2691,8 @@
         log('unhandled rejection', event.reason && event.reason.message);
     });
 
-    applyOsdMode();
+    loadSettings();
+    applyOsdItems();
     state.handoff = localStorage.getItem('webplayer.handoff') === 'always' ? 'always' : 'ask';
     updatePlayButton();
     try { history.replaceState({ i: 0 }, ''); } catch (e) { }

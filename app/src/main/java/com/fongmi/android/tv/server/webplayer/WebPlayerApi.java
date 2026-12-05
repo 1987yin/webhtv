@@ -210,6 +210,7 @@ public class WebPlayerApi implements Process {
             return json(body.toString());
         }
         if ("repos".equals(ac)) return json(reposJson());
+        if ("interfaces".equals(ac)) return json(interfacesJson());
         if ("depots".equals(ac)) return json(depotsJson(session.getParms().get("repo")));
         if ("live".equals(ac)) return json(liveJson(session.getParms().get("configKey")));
         if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
@@ -240,6 +241,30 @@ public class WebPlayerApi implements Process {
      * 多仓仓库列表：只读 App 已维护的仓库，不改任何全局配置。
      * 网页端选仓库/接口后，后续请求带 configKey，由 T4 网关按该配置解析站点，暂停用仍然用手机端当前源。
      */
+    /** 网页端「接口」按钮：只读 App 里保存过的点播接口历史，按最近使用排序。 */
+    private String interfacesJson() {
+        com.google.gson.JsonObject root = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+        try {
+            for (com.fongmi.android.tv.bean.Config config : com.fongmi.android.tv.bean.Config.getAll(0)) {
+                if (config == null || TextUtils.isEmpty(config.getUrl())) continue;
+                com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+                item.addProperty("name", TextUtils.isEmpty(config.getName()) ? config.getUrl() : config.getName());
+                // 接口标识优先用 App 的 interfaceKey：本地文件源/历史地址也能只读定位，
+                // 直接拿原始 URL 当 configKey 会在 subpath 或重定向时解析不到配置行。
+                item.addProperty("url", TextUtils.isEmpty(config.getInterfaceKey()) ? config.getUrl() : config.getInterfaceKey());
+                item.addProperty("source", config.getUrl());
+                item.addProperty("time", config.getTime());
+                list.add(item);
+            }
+            root.add("interfaces", list);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "interfaces failed: %s", e.getMessage());
+            root.add("interfaces", list);
+        }
+        return root.toString();
+    }
+
     private String reposJson() {
         com.google.gson.JsonObject body = new com.google.gson.JsonObject();
         com.google.gson.JsonArray list = new com.google.gson.JsonArray();
