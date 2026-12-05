@@ -1546,6 +1546,35 @@
         showCtrl();
     }
 
+    /** 视频是横是竖：以真实画面宽高为准，还没拿到元数据时按横屏处理。 */
+    function videoIsLandscape() {
+        var width = el.video.videoWidth || 0;
+        var height = el.video.videoHeight || 0;
+        if (!width || !height) return true;
+        return width >= height;
+    }
+
+    /**
+     * 全屏时按画面宽高比申请屏幕方向：横画面锁横屏，竖画面锁竖屏。
+     * 浏览器只在全屏下允许 lock，失败就退回系统自动旋转，不打断播放。
+     */
+    function lockOrientationToVideo() {
+        var orientation = window.screen && window.screen.orientation;
+        if (!orientation || typeof orientation.lock !== 'function') return;
+        var want = videoIsLandscape() ? 'landscape' : 'portrait';
+        try {
+            var result = orientation.lock(want);
+            if (result && result.catch) result.catch(function () { });
+        } catch (e) {
+        }
+    }
+
+    function unlockOrientation() {
+        var orientation = window.screen && window.screen.orientation;
+        if (!orientation || typeof orientation.unlock !== 'function') return;
+        try { orientation.unlock(); } catch (e) { }
+    }
+
     function toggleFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) {
             (document.exitFullscreen || document.webkitExitFullscreen || function () { }).call(document);
@@ -1556,6 +1585,22 @@
         if (request) request.call(stage);
         else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
     }
+
+    // 进出全屏：按画面宽高比锁定/恢复屏幕方向；画面元数据晚到时再按真实比例补一次。
+    function onFullscreenChange() {
+        var full = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        if (full) lockOrientationToVideo();
+        else unlockOrientation();
+    }
+
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    el.video.addEventListener('loadedmetadata', function () {
+        if (document.fullscreenElement || document.webkitFullscreenElement) lockOrientationToVideo();
+    });
+    // iOS 走 video 自带全屏，不经过 document 的 fullscreenchange。
+    el.video.addEventListener('webkitbeginfullscreen', lockOrientationToVideo);
+    el.video.addEventListener('webkitendfullscreen', unlockOrientation);
 
     /* ---- 手势 ---- */
     /* 单击显隐控制栏；长按 2 倍速；左右滑动快进/快退；
