@@ -1059,6 +1059,7 @@
         // 探测出的地址是网页（需要站点嗅探）时，交给本机播放器没有意义，只保留复制。
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
+        el.fbOpen.textContent = canDirect(view) ? '复制直链' : '用本机播放器打开';
         el.fallbackUrl.dataset.url = real;
         el.fbRemember.checked = state.handoff === 'always';
         state.fallbackView = view;
@@ -1069,9 +1070,39 @@
         el.video.style.display = '';
     }
 
+    function canDirect(view) {
+        return !!view && !(view.drm && view.drm.key) && Object.keys(view.headers || {}).length === 0;
+    }
+
+    function copyText(text, okText) {
+        var done = function () { showBanner(okText || '已复制'); };
+        var fallback = function () {
+            try {
+                var area = document.createElement('textarea');
+                area.value = text;
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.appendChild(area);
+                area.select();
+                document.execCommand('copy');
+                document.body.removeChild(area);
+                done();
+            } catch (e) { tip('复制失败，请长按地址手动复制'); }
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+        else fallback();
+    }
+
     /** 生成 m3u 交给系统默认播放器：地址里带令牌，播放器只需要会发 HTTP 请求。 */
     function handoff(view) {
         if (!view) return;
+        // 本来就能直连的源，不要再包一层 playlist.m3u 交给播放器：
+        // 直接把裸地址复制出来，粘贴到本机播放器成功率最高，也少一层解析。
+        if (canDirect(view)) {
+            log('handoff direct copy', view.target ? view.target.substring(0, 80) : '');
+            copyText(view.target, '直链已复制，粘贴到本机播放器即可');
+            return;
+        }
         var params = { u: view.target, t: view.title || '' };
         if (view.headers && Object.keys(view.headers).length) params.h = JSON.stringify(view.headers);
         if (view.drm && view.drm.key) params.key = view.drm.key;
@@ -1469,22 +1500,7 @@
     el.fbOpen.onclick = function () { handoff(state.fallbackView); };
     el.fbCopy.onclick = function () {
         var text = (el.fallbackUrl.dataset.url || '').trim();
-        if (!text) return;
-        var done = function () { showBanner('已复制线路地址'); };
-        var fail = function () {
-            try {
-                el.fallbackUrl.focus();
-                var range = document.createRange();
-                range.selectNodeContents(el.fallbackUrl);
-                var sel = window.getSelection();
-                sel.removeAllRanges();
-                sel.addRange(range);
-                document.execCommand('copy');
-                done();
-            } catch (e) { tip('复制失败，请长按上面的地址手动复制'); }
-        };
-        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fail);
-        else fail();
+        if (text) copyText(text, '已复制线路地址');
     };
     el.fbRetry.onclick = function () {
         var view = state.fallbackView;
