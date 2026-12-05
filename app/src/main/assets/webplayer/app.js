@@ -160,13 +160,14 @@
         return request(API, params);
     }
 
-    function request(path, params) {
+    function request(path, params, timeout) {
         var query = qs(params);
         var url = withToken(path + (query ? '?' + query : ''));
         log('api', query);
         // 请求必须能失败：没有超时的时候，手机端一旦卡住，页面就是一个永远的转圈和「点啥都没反应」。
         var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var timer = controller ? setTimeout(function () { controller.abort(); }, 12000) : null;
+        var wait = timeout || 12000;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, wait) : null;
         var init = { credentials: 'same-origin' };
         if (controller) init.signal = controller.signal;
         return fetch(url, init).then(function (res) {
@@ -180,7 +181,7 @@
             });
         }).catch(function (e) {
             if (timer) clearTimeout(timer);
-            if (e && e.name === 'AbortError') throw new Error('手机端 12 秒没有响应（服务可能没运行）');
+            if (e && e.name === 'AbortError') throw new Error('手机端 ' + Math.round(wait / 1000) + ' 秒没有响应（服务可能没运行或解析太慢）');
             throw e;
         });
     }
@@ -193,6 +194,13 @@
 
     function streamUrl(target, headers) {
         var url = STREAM + '?u=' + encodeURIComponent(target);
+        if (headers && Object.keys(headers).length) url += '&h=' + encodeURIComponent(JSON.stringify(headers));
+        return withToken(url);
+    }
+
+    /** 直播转封装入口：手机端把 RTP 重封装成 MPEG-TS。 */
+    function liveUrl(target, headers) {
+        var url = '/webplayer/live?u=' + encodeURIComponent(target);
         if (headers && Object.keys(headers).length) url += '&h=' + encodeURIComponent(JSON.stringify(headers));
         return withToken(url);
     }
@@ -673,7 +681,11 @@
         }).finally(function () { busy(false); });
     }
 
-    /** webview:// 频道就是网页直播：浏览器自己就是渲染器，去掉协议头在新窗口打开。 */
+    /**
+     * webview:// 频道是网页直播。先在手机端 WebView 里把页面跑一遍，
+     * 让后端截出真正的媒体直链（带 Cookie/Referer）再交给网页播放器；
+     * 解析不出来才退回“直接在浏览器打开这个网页”。
+     */
     function openWebChannel(channel) {
         var real = String(channel.url || '').replace(/^webview:\/\//i, '');
         if (!/^https?:\/\//i.test(real)) {
@@ -681,6 +693,29 @@
             return;
         }
         log('web channel', channel.name, real.substring(0, 80));
+        showBanner('正在让手机端解析网页直播…');
+        request('/webplayer/livelink', { u: channel.url || real, h: '{}' }, 25000).then(function (data) {
+            if (!data || data.mode !== 'stream' || !data.target) {
+                log('web resolve failed', data && data.error);
+                openWebUrl(channel, real, data && data.error);
+                return;
+            }
+            log('web resolved', String(data.target).substring(0, 80));
+            var view = {
+                view: 'play', item: null, index: 0,
+                group: { flag: '', episodes: [{ name: channel.name, url: data.target }] },
+                ep: { name: channel.name, url: data.target },
+                target: data.target, headers: data.headers || {}, drm: null, title: channel.name
+            };
+            hideBanner();
+            pushView(view);
+            applyView();
+        }).catch(function (e) {
+            openWebUrl(channel, real, e && e.message);
+        });
+    }
+
+    function openWebUrl(channel, real, reason) {
         var win = null;
         try { win = window.open(real, '_blank', 'noopener'); } catch (e) { }
         if (!win) {
@@ -688,7 +723,7 @@
             location.href = real;
             return;
         }
-        showBanner('已在浏览器窗口打开网页频道：' + (channel.name || ''));
+        showBanner('已在浏览器窗口打开网页频道：' + (channel.name || '') + (reason ? '（' + reason + '）' : ''));
     }
 
     function renderLive(view) {
@@ -954,6 +989,8 @@
     function pickEngine(url) {
         var lower = (url || '').toLowerCase();
         if (lower.indexOf('.flv') >= 0) return 'flv';
+        // http 包 RTP 的直播地址（/rtp/239.x.x.x:port）：浏览器解不了，交给手机端转封装成 TS。
+        if (lower.indexOf('/rtp/') >= 0 || lower.indexOf('rtp://') >= 0) return 'live';
         // 音频直接交给 <video> 原生解码，别丢给 HLS/flv 引擎。
         if (/\.(mp3|m4a|aac|ogg|oga|wav|flac)(\?|$)/.test(lower)) return 'native';
         if (lower.indexOf('.mp4') >= 0 || lower.indexOf('.m4v') >= 0 || lower.indexOf('.webm') >= 0
@@ -977,6 +1014,7 @@
         // flv.js 用 fetch/XHR 拉流，代理反而容易卡在 chunked 上；FLV 一律先直链，
         // 直链失败再退回代理（在 failPlay 里做，不在这里预判）。
         if (engine === 'flv') return view.target;
+        if (engine === 'live') return liveUrl(view.target, headers);
         var needProxy = Object.keys(headers).length > 0
                 || engine === 'hls' || engine === 'mpegts' || engine === 'auto';
         return needProxy ? streamUrl(view.target, view.headers) : view.target;
@@ -1020,6 +1058,14 @@
         state.fallbackView = view;
         state.directTried = false;
         state.proxyTried = false;
+        if (pickEngine(view.target) === 'live') {
+            // 直播也要探测：网关直接吐 TS 就走轻量直通代理，真 RTP 才进手机端转封装。
+            probeTarget(view.target, view.headers).then(function (info) {
+                state.lastProbe = info;
+                playByEngine(view, sourceUrl(view));
+            });
+            return;
+        }
         probeTarget(view.target, view.headers).then(function (info) {
             state.lastProbe = info;
             if (!info.supported && state.handoff === 'always') {
@@ -1056,6 +1102,11 @@
         showBanner(route + ' · ' + shortUrl(url));
         log('engine', engine, container || '', route, view.target ? view.target.substring(0, 80) : '');
         if (engine === 'flv' && window.flvjs && window.flvjs.isSupported()) return playFlv(url);
+        if (engine === 'live') {
+            if (window.mpegts && window.mpegts.isSupported()) return liveStart(view);
+            tip('当前浏览器不支持 TS 播放（缺少 mpegts.js），请换浏览器。');
+            return;
+        }
         if (engine === 'mpegts' && window.mpegts && window.mpegts.isSupported()) return playMpegts(url);
         if ((engine === 'hls' || engine === 'auto') && window.Hls && window.Hls.isSupported()) return playHls(url);
         if ((engine === 'hls' || engine === 'auto') && el.video.canPlayType('application/vnd.apple.mpegurl')) return playNative(url);
@@ -1123,15 +1174,61 @@
         playVideo();
     }
 
-    function playMpegts(url) {
+    /**
+     * 直播两条通路，运行期自动选、失败自动换，不靠重新打包：
+     * - direct：网关本来就是 TS over HTTP，走 /webplayer/stream 直通代理（只透传，延迟最低）；
+     * - remux ：载荷是 RTP，交给手机端重封装成 TS。
+     * 探测说 container=ts 就先直通，否则先转封装；任一失败且另一条没试过就换过去。
+     */
+    function liveStart(view) {
+        view.liveTried = {};
+        view.liveLink = null;
+        // 由后端探测后给出「可播直链」（直通代理或转封装），前端只负责播。
+        return request('/webplayer/livelink', { u: view.target, h: JSON.stringify(view.headers || {}) })
+                .then(function (data) {
+                    if (!data || !data.url) throw new Error('没有可用直播通路');
+                    view.liveLink = data;
+                    liveTry(view, data.mode === 'direct' ? 'direct' : 'remux');
+                })
+                .catch(function (e) {
+                    log('livelink failed', e && e.message);
+                    view.liveTried = {};
+                    liveTry(view, 'remux');
+                });
+    }
+
+    function liveTry(view, mode) {
+        if (!view || !view.liveTried) return;
+        view.liveTried[mode] = true;
+        state.liveMode = mode;
+        log('live mode', mode, shortUrl(view.target));
+        var url = (view.liveLink && view.liveLink.mode === mode)
+                ? withToken(view.liveLink.url)
+                : (mode === 'direct'
+                        ? streamUrl(view.target, view.headers)
+                        : liveUrl(view.target, view.headers || {}));
+        playMpegts(url, view, mode);
+    }
+
+    function playMpegts(url, view, mode) {
         var player = window.mpegts.createPlayer({ type: 'mpegts', url: url, isLive: true }, {
             enableWorker: false, lazyLoad: false
         });
         player.attachMediaElement(el.video);
         player.load();
         player.on(window.mpegts.Events.ERROR, function (type, detail) {
-            log('mpegts error', type, detail);
-            failPlay('TS 流播放失败（' + detail + '），请换一条线路。');
+            log('mpegts error', type, detail, 'mode=' + (mode || ''));
+            if (mode && view && view.liveTried) {
+                var other = mode === 'remux' ? 'direct' : 'remux';
+                if (!view.liveTried[other]) {
+                    destroyEngine();
+                    liveTry(view, other);
+                    return;
+                }
+            }
+            failPlay(mode
+                    ? '直播两条通路都失败了（' + detail + '），请换一条线路或交给本机播放器。'
+                    : 'TS 流播放失败（' + detail + '），请换一条线路。');
         });
         state.engine = player;
         playVideo();

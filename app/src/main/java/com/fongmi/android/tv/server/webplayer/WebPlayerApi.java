@@ -63,6 +63,10 @@ public class WebPlayerApi implements Process {
     private static final String FILE = PATH + "/file";
     /** SMB 文件改由网页端自己出流，和 /file 走同一套 Range 与 MIME，不再绕独立代理端口。 */
     private static final String SMBFILE = PATH + "/smbfile";
+    /** 直播转封装：http 包 RTP 的地址由手机端重封装成 TS 再给浏览器。 */
+    private static final String LIVE = PATH + "/live";
+    /** 直播通路选择：后端探测后直接告诉前端该用直通代理还是转封装。 */
+    private static final String LIVELINK = PATH + "/livelink";
     /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
     private static final long PROBE_TTL = 3 * 60 * 1000L;
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -99,6 +103,8 @@ public class WebPlayerApi implements Process {
             // 带 .mp4 这类后缀才不会把视频当成音乐或直接拒绝。
             if (FILE.equals(url) || url.startsWith(FILE + "/")) return file(session);
             if (SMBFILE.equals(url) || url.startsWith(SMBFILE + "/")) return smbFile(session);
+            if (LIVELINK.equals(url)) return liveLink(session);
+            if (LIVE.equals(url)) return live(session);
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {
@@ -807,6 +813,99 @@ public class WebPlayerApi implements Process {
         @Override
         public void close() throws IOException {
             bridge.close();
+        }
+    }
+
+    /** 直播地址：http 承载 RTP，或者直接 rtp/udp 源。 */
+    private boolean isLiveSource(String target) {
+        return !TextUtils.isEmpty(target)
+                && (target.startsWith("rtp://") || target.startsWith("udp://")
+                || target.contains("/rtp/") || target.contains("/rtsp/"));
+    }
+
+    /**
+     * 直播通路选择接口：前端只需要拿到后端算好的可播地址，不用自己猜。
+     * 网关本来就出 TS 的（rtp2httpd 这类 /rtp/ 地址常见）走 /webplayer/stream 直通，延迟最低；
+     * 载荷真是 RTP 的走 /webplayer/live 由手机端重封装。
+     */
+    private Response liveLink(IHTTPSession session) {
+        String target = session.getParms().get("u");
+        if (TextUtils.isEmpty(target)) return Nano.error(Response.Status.BAD_REQUEST, "Missing url");
+        return json(liveLinkJson(target.split("\\$")[0], session.getParms().get("h")));
+    }
+
+    private String liveLinkJson(String target, String headers) {
+        // webview:// 网页频道：先在手机端 WebView 里把页面跑一遍，截出它自己的媒体地址。
+        if (WebPageLiveResolver.isWebPage(target)) return webPageLinkJson(target);
+        boolean ts = false;
+        try {
+            String probe = probeOf(target, headers);
+            ts = probe.contains("\"container\":\"ts\"");
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "livelink probe failed %s: %s", shortUrl(target), e.getMessage());
+        }
+        String query = "?u=" + URLEncoder.encode(target, StandardCharsets.UTF_8)
+                + (TextUtils.isEmpty(headers) ? "" : "&h=" + URLEncoder.encode(headers, StandardCharsets.UTF_8));
+        String path = ts ? STREAM + query : LIVE + query;
+        SpiderDebug.log(TAG, "livelink mode=%s %s", ts ? "direct" : "remux", shortUrl(target));
+        return "{\"mode\":\"" + (ts ? "direct" : "remux") + "\",\"url\":\""
+                + path.replace("\\", "\\\\") + "\"}";
+    }
+
+    /**
+     * 网页直播解析结果：把截到的媒体直链连同 Cookie/Referer/UA 交给前端，
+     * 让 /webplayer/stream 带着请求头代理出流；失败返回 fail，前端再退回打开网页。
+     */
+    private String webPageLinkJson(String target) {
+        long start = System.currentTimeMillis();
+        try {
+            Map<String, String> resolved = WebPageLiveResolver.resolve(App.get(), target, 20000);
+            String media = resolved.remove("__media");
+            Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("mode", "stream");
+            body.put("target", media);
+            body.put("headers", resolved);
+            body.put("engine", media.toLowerCase(Locale.ROOT).contains(".m3u8") ? "hls"
+                    : media.toLowerCase(Locale.ROOT).contains(".flv") ? "flv" : "auto");
+            SpiderDebug.log(TAG, "webpage live resolved %s in %sms", shortUrl(media), System.currentTimeMillis() - start);
+            return App.gson().toJson(body);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "webpage live failed %s: %s", shortUrl(target), e.getMessage());
+            Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("mode", "fail");
+            body.put("error", e.getMessage() == null ? "网页直播解析失败" : e.getMessage());
+            return App.gson().toJson(body);
+        }
+    }
+
+    /**
+     * 直播转封装入口：u=直播地址（http 承载 RTP，或 rtp://）、h=请求头 JSON。
+     * 手机端用内置 ffmpeg 把 RTP 解包后重新写成 MPEG-TS，浏览器用 mpegts.js 播；
+     * 只重封装不转码，同一时间只支持一路。
+     */
+    private Response live(IHTTPSession session) throws IOException {
+        String target = session.getParms().get("u");
+        if (TextUtils.isEmpty(target)) return Nano.error(Response.Status.BAD_REQUEST, "Missing url");
+        target = target.split("\\$")[0];
+        if (!(isHttp(target) || target.startsWith("rtp://") || target.startsWith("udp://"))) {
+            return Nano.error(Response.Status.BAD_REQUEST, "Unsupported live url");
+        }
+        Map<String, String> map = headerMap(session.getParms().get("h"));
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        if (!map.isEmpty()) {
+            for (Map.Entry<String, String> item : map.entrySet()) lines.add(item.getKey() + ": " + item.getValue());
+        }
+        try {
+            java.io.InputStream input = com.fongmi.android.tv.server.webplayer.LiveRemux.open(
+                    App.get(), target, lines.toArray(new String[0]));
+            SpiderDebug.log(TAG, "live remux start %s", shortUrl(target));
+            Response response = NanoHTTPD.newChunkedResponse(Response.Status.OK, "video/mp2t", input);
+            response.addHeader("Cache-Control", "no-store");
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "live remux failed %s: %s", shortUrl(target), e.getMessage());
+            return Nano.error(Response.Status.SERVICE_UNAVAILABLE,
+                    "直播转封装失败：" + (e.getMessage() == null ? "未知原因" : e.getMessage()));
         }
     }
 

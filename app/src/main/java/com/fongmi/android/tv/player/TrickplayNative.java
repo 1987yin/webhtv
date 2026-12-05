@@ -142,6 +142,11 @@ public final class TrickplayNative {
     }
 
     /** 原生侧最近一次失败原因（打开失败、无视频流、解不出来等），没有则为 null。 */
+    /** 已解压的 FFmpeg 库目录：其它 native 模块（如直播转封装）要用同一份 so。 */
+    public static String libDir() {
+        return libDirPath;
+    }
+
     public static String lastError() {
         if (!ready) return failure;
         return nativeError;
@@ -164,7 +169,8 @@ public final class TrickplayNative {
                 long loadedAt = SystemClock.elapsedRealtime();
                 System.loadLibrary("trickplay_extractor");
                 File dir = new File(app.getDir("mpv-libs", Context.MODE_PRIVATE), abi);
-                ready = nativeSetup(dir.getAbsolutePath());
+                libDirPath = dir.getAbsolutePath();
+                ready = nativeSetup(libDirPath);
                 if (!ready) failure = "FFmpeg 符号绑定失败";
                 trace("load %s abi=%s libs=%dms bind=%dms total=%dms", ready ? "ok" : "fail", abi,
                         loadedAt - startedAt, SystemClock.elapsedRealtime() - loadedAt,
