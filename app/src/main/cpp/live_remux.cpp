@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -102,6 +103,8 @@ struct Remuxer {
     AVIOContext* avio = nullptr;
     AVPacket* pkt = nullptr;
     unsigned char* ioBuffer = nullptr;
+    /** 输入流下标 → 输出流下标，-1 表示这条流不转（数据流等）。 */
+    std::vector<int> map;
     int fd = -1;
     std::atomic<bool> stop{false};
     std::thread worker;
@@ -125,11 +128,10 @@ void runRemux(Remuxer* self) {
         int index = self->pkt->stream_index;
         if (index >= 0 && index < (int) self->in->nb_streams) {
             AVStream* src = self->in->streams[index];
-            int outIndex = (int) (intptr_t) src->opaque;
+            int outIndex = index < (int) self->map.size() ? self->map[index] : -1;
             if (outIndex >= 0) {
                 AVStream* dst = self->out->streams[outIndex];
-                p_rescale(self->pkt, src->time_base, dst->time_base,
-                          self->pkt->pts, self->pkt->dts, self->pkt->duration);
+                p_rescale(self->pkt, src->time_base, dst->time_base);
                 self->pkt->stream_index = outIndex;
                 self->pkt->pos = -1;
                 int write = p_write_frame(self->out, self->pkt);
@@ -156,8 +158,9 @@ void release(Remuxer* self) {
     }
     if (self->avio != nullptr) {
         // CUSTOM_IO 模式下 avio 和它自己的缓冲区由调用方释放，ffmpeg 不会动。
-        self->avio->buffer = nullptr;
-        p_avio_free(self->avio);
+        AVIOContext* avio = self->avio;
+        avio->buffer = nullptr;
+        p_avio_free(&avio);
         self->avio = nullptr;
     }
     if (self->ioBuffer != nullptr) {
@@ -273,16 +276,16 @@ Java_com_fongmi_android_tv_server_webplayer_LiveRemuxNative_nativeStart(JNIEnv* 
         release(self);
         return 0;
     }
+    self->map.assign(self->in->nb_streams, -1);
     for (int i = 0; i < (int) self->in->nb_streams; i++) {
         AVStream* src = self->in->streams[i];
-        src->opaque = (void*) (intptr_t) -1;
         AVMediaType type = src->codecpar->codec_type;
         if (type != AVMEDIA_TYPE_VIDEO && type != AVMEDIA_TYPE_AUDIO) continue;
         AVStream* dst = p_new_stream(self->out, nullptr);
         if (dst == nullptr) continue;
         if (p_parameters_copy(dst->codecpar, src->codecpar) < 0) continue;
         dst->time_base = src->time_base;
-        src->opaque = (void*) (intptr_t) dst->index;
+        self->map[i] = dst->index;
     }
     self->ioBuffer = (unsigned char*) std::malloc(65536);
     if (self->ioBuffer == nullptr) {
@@ -290,7 +293,8 @@ Java_com_fongmi_android_tv_server_webplayer_LiveRemuxNative_nativeStart(JNIEnv* 
         release(self);
         return 0;
     }
-    self->avio = p_avio_alloc(self, self->ioBuffer, 65536, nullptr, writePacket, nullptr);
+    // avio_alloc_context(buffer, size, write_flag, opaque, read, write, seek)
+    self->avio = p_avio_alloc(self->ioBuffer, 65536, 1, self, nullptr, writePacket, nullptr);
     if (self->avio == nullptr) {
         setError("创建输出 IO 失败");
         release(self);
