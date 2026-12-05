@@ -209,6 +209,8 @@ public class WebPlayerApi implements Process {
             body.addProperty("site", Prefers.getString("web_player_site", ""));
             return json(body.toString());
         }
+        if ("repos".equals(ac)) return json(reposJson());
+        if ("depots".equals(ac)) return json(depotsJson(session.getParms().get("repo")));
         if ("live".equals(ac)) return json(liveJson());
         if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
         if ("smb".equals(ac)) return json(smbJson(session.getParms()));
@@ -232,6 +234,65 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "api failed: %s", e.getMessage());
             return json("{\"error\":\"站源接口不可用\"}");
         }
+    }
+
+    /**
+     * 多仓仓库列表：只读 App 已维护的仓库，不改任何全局配置。
+     * 网页端选仓库/接口后，后续请求带 configKey，由 T4 网关按该配置解析站点，暂停用仍然用手机端当前源。
+     */
+    private String reposJson() {
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+        for (com.fongmi.android.tv.bean.MultiRepo repo : com.fongmi.android.tv.setting.MultiRepoStore.get()) {
+            if (repo == null || repo.isEmpty()) continue;
+            com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+            item.addProperty("name", repo.getName());
+            item.addProperty("url", repo.getUrl());
+            list.add(item);
+        }
+        body.add("repos", list);
+        return body.toString();
+    }
+
+    /** 某个仓库里的接口（Depot）列表：优先用本地缓存，没有缓存时同步拉一次仓库。 */
+    private String depotsJson(String repoValue) {
+        if (TextUtils.isEmpty(repoValue)) return "{\"error\":\"没有指定仓库\"}";
+        com.fongmi.android.tv.bean.MultiRepo repo = null;
+        java.util.List<com.fongmi.android.tv.bean.MultiRepo> repos = com.fongmi.android.tv.setting.MultiRepoStore.get();
+        try {
+            int index = Integer.parseInt(repoValue.trim());
+            if (index >= 0 && index < repos.size()) repo = repos.get(index);
+        } catch (Throwable ignored) {
+            for (com.fongmi.android.tv.bean.MultiRepo item : repos) {
+                if (item != null && repoValue.equals(item.getUrl())) {
+                    repo = item;
+                    break;
+                }
+            }
+        }
+        if (repo == null) return "{\"error\":\"仓库不存在\"}";
+        String content = repo.getCache();
+        if (TextUtils.isEmpty(content)) {
+            try (okhttp3.Response upstream = OkHttp.client(10000).newCall(
+                    new Request.Builder().url(repo.getUrl()).get().build()).execute()) {
+                ResponseBody body = upstream.body();
+                if (body != null) content = body.string();
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "repo fetch failed %s: %s", shortUrl(repo.getUrl()), e.getMessage());
+                return "{\"error\":\"仓库拉取失败\"}";
+            }
+        }
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+        for (com.fongmi.android.tv.bean.Depot depot : com.fongmi.android.tv.ui.dialog.MultiRepoFetcher.parseRepoContent(content)) {
+            if (depot == null || TextUtils.isEmpty(depot.getUrl())) continue;
+            com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+            item.addProperty("name", depot.getName());
+            item.addProperty("url", depot.getUrl());
+            list.add(item);
+        }
+        body.add("depots", list);
+        return body.toString();
     }
 
     /** 用已解析的参数重建查询串：去掉令牌 k，其余原样百分比编码后转发给 /vod/api。 */

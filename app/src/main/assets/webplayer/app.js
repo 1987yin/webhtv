@@ -8,7 +8,10 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null
+        engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
+        configKey: localStorage.getItem('webplayer.configKey') || '',
+        configName: localStorage.getItem('webplayer.configName') || '',
+        panelMode: 'site'
     };
 
     var el = {
@@ -21,6 +24,8 @@
         sitePanel: document.getElementById('sitePanel'),
         siteFilter: document.getElementById('siteFilter'),
         siteList: document.getElementById('siteList'),
+        sourceBtn: document.getElementById('sourceBtn'),
+        repoBtn: document.getElementById('repoBtn'),
         searchForm: document.getElementById('searchForm'),
         searchInput: document.getElementById('searchInput'),
         cats: document.getElementById('cats'),
@@ -157,6 +162,9 @@
     }
 
     function api(params) {
+        params = params || {};
+        // 网页端自选接口时，后续请求都带 configKey：网关按该配置解析，不切换手机端当前源。
+        if (state.configKey && !params.configKey) params.configKey = state.configKey;
         return request(API, params);
     }
 
@@ -226,6 +234,7 @@
     function loadConfig() {
         busy(true);
         var localSite = localStorage.getItem('webplayer.site') || '';
+        updateSourceLabel();
         return Promise.all([api({ ac: 'config' }), api({ ac: 'mysite' }).catch(function () { return {}; })])
                 .then(function (res) {
             var data = res[0], mine = res[1] || {};
@@ -237,6 +246,7 @@
             state.style = site.style || null;
             state.titleLines = Number(data.titleLines) || 0;
             updateSiteLabel();
+            updateSourceLabel();
             renderSiteList('');
             applyStyle();
             applyTitleLines();
@@ -1868,10 +1878,97 @@
         el.siteLabel.textContent = site ? (site.name || site.key) : '站点';
     }
 
+    /** 接口（配置）名称：默认表示跟随手机端当前源，选了仓库接口则只影响网页端。 */
+    function updateSourceLabel() {
+        el.sourceBtn.textContent = '接口：' + (state.configName || '默认');
+        el.sourceBtn.title = state.configKey
+                ? '当前接口仅作用于网页端，手机端仍用原来的源；点此可重新选择'
+                : '当前跟随手机端源；可在这里临时切换其它仓库接口，不影响手机端';
+    }
+
+    /** 接口/仓库列表：直接在选站面板里列出来，选中后回到站点列表。 */
+    function renderSourceRows(title, rows) {
+        state.panelMode = 'source';
+        el.siteList.innerHTML = '';
+        if (title) {
+            var head = document.createElement('div');
+            head.className = 'site-empty';
+            head.textContent = title;
+            el.siteList.appendChild(head);
+        }
+        rows.forEach(function (item) {
+            var row = document.createElement('div');
+            row.className = 'site-item';
+            row.textContent = item.name;
+            row.onclick = item.action;
+            el.siteList.appendChild(row);
+        });
+    }
+
+    function showRepos() {
+        state.panelMode = 'source';
+        renderSourceRows('正在读取多仓…', []);
+        api({ ac: 'repos' }).then(function (data) {
+            var rows = [{
+                name: '默认（跟随手机端当前源）',
+                action: function () { applyInterface('', ''); }
+            }];
+            (data.repos || []).forEach(function (repo, index) {
+                rows.push({
+                    name: repo.name || repo.url,
+                    action: function () { showDepots(index, repo.name || repo.url); }
+                });
+            });
+            if (rows.length === 1) rows[0].name = '默认（没有配置多仓仓库）';
+            renderSourceRows('选择仓库', rows);
+        }).catch(function (e) {
+            renderSourceRows('读取多仓失败：' + (e && e.message ? e.message : ''), [
+                { name: '← 返回站点', action: function () { state.panelMode = 'site'; renderSiteList(''); } }
+            ]);
+        });
+    }
+
+    function showDepots(repoIndex, repoName) {
+        renderSourceRows('正在读取接口…', []);
+        api({ ac: 'depots', repo: String(repoIndex) }).then(function (data) {
+            var rows = [{ name: '← 返回仓库', action: showRepos }];
+            (data.depots || []).forEach(function (depot) {
+                rows.push({
+                    name: depot.name || depot.url,
+                    action: function () { applyInterface(depot.url, depot.name || depot.url); }
+                });
+            });
+            if (rows.length === 1) rows.push({ name: '这个仓库里没有可用接口', action: function () { } });
+            renderSourceRows('选择接口 · ' + repoName, rows);
+        }).catch(function (e) {
+            renderSourceRows('读取接口失败：' + (e && e.message ? e.message : ''), [
+                { name: '← 返回仓库', action: showRepos }
+            ]);
+        });
+    }
+
+    /** 应用网页端接口：写入 localStorage，只作为 configKey 下发给网关，不改 VodConfig。 */
+    function applyInterface(url, name) {
+        state.configKey = url || '';
+        state.configName = url ? (name || url) : '';
+        localStorage.setItem('webplayer.configKey', state.configKey);
+        localStorage.setItem('webplayer.configName', state.configName);
+        closeSitePanel();
+        state.panelMode = 'site';
+        busy(true);
+        loadConfig().then(function () {
+            showBanner(url ? '已切换网页端接口：' + state.configName + '（手机端不受影响）' : '已跟随手机端当前源');
+        }).catch(function (e) {
+            showBanner(e && e.message ? e.message : '接口切换失败');
+        });
+    }
+
     function openSitePanel() {
         showBanner('');
+        state.panelMode = 'site';
         el.sitePanel.hidden = false;
         el.siteFilter.value = '';
+        updateSourceLabel();
         renderSiteList('');
         el.siteFilter.focus();
     }
@@ -1909,7 +2006,12 @@
         else closeSitePanel();
     };
     el.sitePanel.onclick = function (event) { event.stopPropagation(); };
-    el.siteFilter.oninput = function () { renderSiteList(el.siteFilter.value); };
+    el.sourceBtn.onclick = showRepos;
+    el.repoBtn.onclick = showRepos;
+    el.siteFilter.oninput = function () {
+        if (state.panelMode !== 'site') return;
+        renderSiteList(el.siteFilter.value);
+    };
     el.siteFilter.onkeydown = function (event) {
         if (event.key === 'Escape') { closeSitePanel(); el.siteBtn.focus(); return; }
         if (event.key !== 'Enter') return;

@@ -325,3 +325,18 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .link-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .link-meta { margin: 0 0 8px; color: #9fb3c8; font-size: 12px; line-height: 1.5; word-break: break-all; }
 .link-url { margin: 0 0 10px; max-height: 30vh; overflow: auto; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.06); color: #9fd8ff; font-size: 12px; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
+
+/* 多仓/接口：只切网页端的解析配置（configKey），不动手机端当前源。 */
+.source-bar {
+    display: flex;
+    gap: 8px;
+    padding: 8px 4px 4px;
+}
+
+.source-btn {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}

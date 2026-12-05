@@ -550,7 +550,8 @@ public class VodApi implements Process {
         JsonArray array = new JsonArray();
         if (sites != null) {
             for (Site site : sites) {
-                if (site == null || site.getKey().isEmpty()) continue;
+                // hide=1 是明确要求隐藏的站点：网页端和 App 一样不列出。
+                if (site == null || site.getKey().isEmpty() || site.isHide()) continue;
                 JsonObject item = new JsonObject();
                 item.addProperty("key", site.getKey());
                 item.addProperty("name", site.getName());
