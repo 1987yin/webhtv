@@ -125,6 +125,11 @@
         if (text && !sticky) setTimeout(function () { if (el.banner.textContent === text) el.banner.hidden = true; }, 6000);
     }
 
+    function hideBanner() {
+        el.banner.hidden = true;
+        el.banner.textContent = '';
+    }
+
     function busy(on) {
         el.loading.hidden = !on;
     }
@@ -862,6 +867,10 @@
     function markStarted() {
         state.engineStarted = true;
         clearWatchdog();
+        if (state.retrying) {
+            state.retrying = false;
+            hideBanner();
+        }
     }
 
     function pickEngine(url) {
@@ -951,6 +960,7 @@
         if (view.drm && view.drm.key) log('cenc', String(view.drm.key).substring(0, 12) + '…');
         hideFallback();
         state.engineStarted = false;
+        state.playingUrl = url;
         armWatchdog();
         var engine = pickEngine(view.target);
         // 直播地址常常没有扩展名（rtp/ts、无后缀 flv），按探测到的容器纠正引擎。
@@ -1042,6 +1052,8 @@
     }
 
     function showFallback(view, info) {
+        state.retrying = false;
+        hideBanner();
         el.player.hidden = false;
         el.playerTip.hidden = true;
         el.fallback.hidden = false;
@@ -1121,15 +1133,17 @@
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
     function failPlay(text) {
         var view = state.fallbackView;
-        // 只要当前播的是代理地址，失败就退原始直链再试，不按"有没有请求头/头多不多"预判：
-        // 带头的源也照样试一次，能不能播交给播放器结果决定。
-        // 唯一例外是 CENC：原始地址是密文，直链必然解不开，重试没有意义。
-        var proxied = view && !(view.drm && view.drm.key) && sourceUrl(view) !== view.target;
+        // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
+        // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
+        var proxied = !!(view && state.playingUrl && state.playingUrl !== view.target
+                && !(view.drm && view.drm.key));
         if (proxied && !state.directTried) {
             state.directTried = true;
+            state.retrying = true;
             log('proxy failed, retry direct', view.target ? view.target.substring(0, 80) : '');
             destroyEngine();
-            showBanner('代理播放失败，改用原始地址重试…');
+            // 常驻到出画面或再次失败为止，避免一闪而过看不到。
+            showBanner('代理播放失败，已改用原始地址重试…', true);
             playByEngine(view, view.target);
             return;
         }
@@ -1137,9 +1151,12 @@
         if (view && pickEngine(view.target) === 'flv' && !proxied && !state.proxyTried
                 && Object.keys(view.headers || {}).length > 0) {
             state.proxyTried = true;
+            // 直链已经试过了，代理再失败就别绕回直链，直接进面板。
+            state.directTried = true;
+            state.retrying = true;
             log('flv direct failed, retry proxy');
             destroyEngine();
-            showBanner('直链播放失败，改用代理重试…');
+            showBanner('直链播放失败，已改用代理重试…', true);
             playByEngine(view, streamUrl(view.target, view.headers));
             return;
         }
