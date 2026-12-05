@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.share.SmbShareController;
 import com.fongmi.android.tv.smb.SmbClient;
 import com.fongmi.android.tv.smb.SmbCredentialStore;
 import com.fongmi.android.tv.smb.SmbPlaybackProxy;
@@ -459,21 +460,35 @@ public class WebPlayerApi implements Process {
             String path = params.get("path") == null ? "" : params.get("path");
             String act = params.get("act") == null ? "" : params.get("act");
             if (host.isEmpty()) return smbHosts();
-            SmbCredentialStore.Stored credential = SmbCredentialStore.load(App.get(), host);
+            // 本机分享用的是 SmbShareController 里现设的账号口令，没有也不该落到 smb_credentials。
+            boolean local = isLocalShareHost(host);
+            String user = local ? SmbShareController.user(App.get()) : "";
+            String password = local ? SmbShareController.password(App.get()) : "";
+            String domain = "";
+            if (!local) {
+                SmbCredentialStore.Stored credential = SmbCredentialStore.load(App.get(), host);
+                user = credential.username;
+                password = credential.password;
+                domain = credential.domain;
+            }
             if ("open".equals(act)) {
                 if (share.isEmpty() || path.isEmpty()) return "{\"error\":\"缺少文件路径\"}";
-                String url = SmbPlaybackProxy.createUrl(host, share, path, credential.username, credential.password, credential.domain);
+                String url = SmbPlaybackProxy.createUrl(host, share, path, user, password, domain);
                 com.google.gson.JsonObject body = new com.google.gson.JsonObject();
                 body.addProperty("url", SmbPlaybackProxy.externalUrl(url));
                 return body.toString();
             }
             com.google.gson.JsonArray items = new com.google.gson.JsonArray();
-            if (share.isEmpty()) {
-                for (String name : SmbClient.listShares(host, credential.username, credential.password, credential.domain)) {
+            if (local && share.isEmpty()) {
+                // 本机分享只有一个固定共享名，而且它的服务端没有实现 DCE-RPC 枚举共享，
+                // 直接给出 webhtv 这个共享，别去 listShares 绕一圈必然失败。
+                items.add(smbItem(SmbShareController.share(App.get()), true, host, SmbShareController.share(App.get()), ""));
+            } else if (share.isEmpty()) {
+                for (String name : SmbClient.listShares(host, user, password, domain)) {
                     items.add(smbItem(name, true, host, name, ""));
                 }
             } else {
-                for (SmbClient.Entry entry : SmbClient.listFiles(host, share, path, credential.username, credential.password, credential.domain)) {
+                for (SmbClient.Entry entry : SmbClient.listFiles(host, share, path, user, password, domain)) {
                     String child = path == null || path.isEmpty() ? entry.name : path + "\\" + entry.name;
                     items.add(smbItem(entry.name, entry.directory, host, share, child));
                 }
@@ -491,9 +506,30 @@ public class WebPlayerApi implements Process {
     }
 
     /** App 保存过的主机：saved 是 {host: 备注} 的 JSON。 */
+    /** 本机分享的固定主机名：SMB 服务绑 127.0.0.1 高位端口，Web 端自己连自己。 */
+    private String localShareHost() {
+        try {
+            if (!SmbShareController.isSharing(App.get())) return "";
+            return "127.0.0.1:" + SmbShareController.port(App.get());
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private boolean isLocalShareHost(String host) {
+        String local = localShareHost();
+        return !TextUtils.isEmpty(local) && local.equals(host);
+    }
+
     private String smbHosts() {
         com.google.gson.JsonArray items = new com.google.gson.JsonArray();
         try {
+            // 手机自己的分享不会出现在 smb_hosts 里（自己没法把自己加为远程主机），
+            // 这里补一条，网页端才能直接发现「本机分享」。
+            String local = localShareHost();
+            if (!TextUtils.isEmpty(local)) {
+                items.add(smbItem("本机分享（" + SmbShareController.share(App.get()) + "）", true, local, "", ""));
+            }
             String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
             com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
             for (String host : object.keySet()) {
