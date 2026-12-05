@@ -876,6 +876,7 @@
         updateOsdProgress();
         hideFallback();
         state.fallbackView = view;
+        state.directTried = false;
         probeTarget(view.target, view.headers).then(function (info) {
             state.lastProbe = info;
             if (!info.supported && state.handoff === 'always') {
@@ -1020,8 +1021,20 @@
 
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
     function failPlay(text) {
+        var view = state.fallbackView;
+        // 走代理的线路失败时，先用原始直链再试一次（有些源本来就允许跨域/不需要头，
+        // 代理反而多一层）；直链也放不出来，才进兜底面板交给本机播放器。
+        var proxied = view && !(view.drm && view.drm.key) && sourceUrl(view) !== view.target;
+        if (proxied && !state.directTried) {
+            state.directTried = true;
+            log('proxy failed, retry direct', view.target ? view.target.substring(0, 80) : '');
+            destroyEngine();
+            showBanner('代理播放失败，改用原始地址重试…');
+            playByEngine(view, view.target);
+            return;
+        }
         // 浏览器放不出来就进兜底面板：面板上有「用本机播放器打开」「仍在网页里试」和自动交接勾选。
-        if (state.fallbackView) showFallback(state.fallbackView, { hint: text });
+        if (view) showFallback(view, { hint: text });
         else tip(text);
     }
 
