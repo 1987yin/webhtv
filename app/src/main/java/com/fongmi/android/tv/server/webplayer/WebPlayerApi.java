@@ -8,7 +8,6 @@ import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.share.SmbShareController;
 import com.fongmi.android.tv.smb.SmbClient;
 import com.fongmi.android.tv.smb.SmbCredentialStore;
-import com.fongmi.android.tv.smb.SmbPlaybackProxy;
 import com.fongmi.android.tv.server.impl.Process;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
@@ -62,6 +61,8 @@ public class WebPlayerApi implements Process {
     private static final String PROBE = PATH + "/probe";
     private static final String HANDOFF = PATH + "/playlist.m3u";
     private static final String FILE = PATH + "/file";
+    /** SMB 文件改由网页端自己出流，和 /file 走同一套 Range 与 MIME，不再绕独立代理端口。 */
+    private static final String SMBFILE = PATH + "/smbfile";
     /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
     private static final long PROBE_TTL = 3 * 60 * 1000L;
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -97,6 +98,7 @@ public class WebPlayerApi implements Process {
             // /webplayer/file/<文件名>?path=... 也接受：播放器常按 URL 后缀判类型，
             // 带 .mp4 这类后缀才不会把视频当成音乐或直接拒绝。
             if (FILE.equals(url) || url.startsWith(FILE + "/")) return file(session);
+            if (SMBFILE.equals(url) || url.startsWith(SMBFILE + "/")) return smbFile(session);
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {
@@ -451,7 +453,7 @@ public class WebPlayerApi implements Process {
     /**
      * SMB：只列 App 里保存过的主机（SharedPreferences "smb_hosts" 的 saved），
      * 凭据用 SmbCredentialStore 解出来，不在网页端落明文。
-     * step=open 时返回 SmbPlaybackProxy 的局域网直链（它自己有 Range 和短期 token）。
+     * step=open 时返回本机 /webplayer/smbfile 的地址（由网页端自己出流）。
      */
     private String smbJson(Map<String, String> params) {
         try {
@@ -473,9 +475,8 @@ public class WebPlayerApi implements Process {
             }
             if ("open".equals(act)) {
                 if (share.isEmpty() || path.isEmpty()) return "{\"error\":\"缺少文件路径\"}";
-                String url = SmbPlaybackProxy.createUrl(host, share, path, user, password, domain);
                 com.google.gson.JsonObject body = new com.google.gson.JsonObject();
-                body.addProperty("url", SmbPlaybackProxy.externalUrl(url));
+                body.addProperty("url", smbFileUrl(host, share, path));
                 return body.toString();
             }
             com.google.gson.JsonArray items = new com.google.gson.JsonArray();
@@ -631,6 +632,128 @@ public class WebPlayerApi implements Process {
                 || lower.endsWith(".mkv") || lower.endsWith(".mov")
                 || lower.endsWith(".avi") || lower.endsWith(".wmv") || lower.endsWith(".mpg")
                 || lower.endsWith(".mpeg") || lower.endsWith(".m2ts");
+    }
+
+    /** SMB 文件的网页端地址：路径与文件名都带上，浏览器按后缀判类型时不会当成音乐。 */
+    private String smbFileUrl(String host, String share, String path) {
+        String name = path == null ? "" : path.substring(path.lastIndexOf('\\') + 1);
+        if (name.isEmpty()) name = "media";
+        String base = Server.get().getAddress(false);
+        if (TextUtils.isEmpty(base) || base.contains(":-1") || base.contains("://:")) base = Server.get().getAddress(true);
+        if (TextUtils.isEmpty(base)) return "";
+        return base.replaceAll("/+$", "") + SMBFILE + "/" + encodeSegment(name)
+                + "?host=" + encode(host) + "&share=" + encode(share) + "&path=" + encode(path)
+                + "&k=" + WebPlayerToken.get();
+    }
+
+    /**
+     * SMB 文件流：和 {@link #file} 用同一套 Range/MIME/状态码，浏览器看到的东西与本地文件一致。
+     * 之前 SMB 走 SmbPlaybackProxy 的独立端口，响应头（video/x-msvideo 等）和本地文件不一样，
+     * 同一个 avi 本地能播、SMB 播不了，就是这两条链路的响应不同造成的。
+     */
+    private Response smbFile(IHTTPSession session) {
+        String host = session.getParms().get("host");
+        String share = session.getParms().get("share");
+        String path = session.getParms().get("path");
+        if (TextUtils.isEmpty(host) || TextUtils.isEmpty(share) || TextUtils.isEmpty(path)) {
+            return Nano.error(Response.Status.BAD_REQUEST, "Missing smb path");
+        }
+        com.fongmi.android.tv.smb.SmbStreamBridge bridge = null;
+        try {
+            boolean local = isLocalShareHost(host);
+            String user = local ? SmbShareController.user(App.get()) : "";
+            String password = local ? SmbShareController.password(App.get()) : "";
+            String domain = "";
+            if (!local) {
+                SmbCredentialStore.Stored credential = SmbCredentialStore.load(App.get(), host);
+                user = credential.username;
+                password = credential.password;
+                domain = credential.domain;
+            }
+            bridge = com.fongmi.android.tv.smb.SmbStreamBridge.open(host, share, path, user, password, domain);
+            long total = bridge.length();
+            long start = 0;
+            long end = Math.max(0, total - 1);
+            String range = session.getHeaders().get("range");
+            boolean partial = false;
+            if (!TextUtils.isEmpty(range) && range.startsWith("bytes=") && total > 0) {
+                String value = range.substring(6).trim();
+                int dash = value.indexOf('-');
+                if (dash >= 0) {
+                    try {
+                        String head = value.substring(0, dash).trim();
+                        String tail = value.substring(dash + 1).trim();
+                        if (head.isEmpty()) {
+                            // AVI 索引在尾部，浏览器/解复用器会用 bytes=-N 读最后一段。
+                            long suffix = Long.parseLong(tail);
+                            if (suffix > 0) {
+                                start = Math.max(0, total - suffix);
+                                end = total - 1;
+                                partial = true;
+                            }
+                        } else {
+                            start = Long.parseLong(head);
+                            if (!tail.isEmpty()) end = Math.min(total - 1, Long.parseLong(tail));
+                            if (start < 0) start = 0;
+                            if (start < total && end >= start) partial = true;
+                            else return Nano.error(Response.Status.RANGE_NOT_SATISFIABLE, "Range not satisfiable");
+                        }
+                    } catch (NumberFormatException ignored) {
+                        start = 0;
+                        end = total - 1;
+                        partial = false;
+                    }
+                }
+            }
+            long length = end - start + 1;
+            java.io.InputStream input = new SmbBridgeInput(bridge, start, length);
+            String name = path.substring(path.lastIndexOf('\\') + 1);
+            Response response = NanoHTTPD.newFixedLengthResponse(
+                    partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK, mimeOf(name), input, length);
+            response.addHeader("Accept-Ranges", "bytes");
+            if (partial) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + total);
+            return response;
+        } catch (Throwable e) {
+            if (bridge != null) bridge.close();
+            SpiderDebug.log(TAG, "smb file failed %s: %s", shortUrl(path), e.getMessage());
+            return Nano.error(Response.Status.INTERNAL_ERROR, "SMB file failed");
+        }
+    }
+
+    /** 把 SmbStreamBridge 的随机读包成 InputStream，长度由外面的 Range 决定。 */
+    private static final class SmbBridgeInput extends java.io.InputStream {
+        private final com.fongmi.android.tv.smb.SmbStreamBridge bridge;
+        private long position;
+        private long remaining;
+
+        SmbBridgeInput(com.fongmi.android.tv.smb.SmbStreamBridge bridge, long start, long length) {
+            this.bridge = bridge;
+            this.position = start;
+            this.remaining = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n <= 0 ? -1 : (one[0] & 0xFF);
+        }
+
+        @Override
+        public int read(byte[] target, int offset, int length) throws IOException {
+            if (remaining <= 0) return -1;
+            int want = (int) Math.min((long) length, remaining);
+            int n = bridge.read(position, target, offset, want);
+            if (n <= 0) return -1;
+            position += n;
+            remaining -= n;
+            return n;
+        }
+
+        @Override
+        public void close() throws IOException {
+            bridge.close();
+        }
     }
 
     /** 本地文件流：支持 Range，浏览器拖动和 hls/吊播都靠它。 */
@@ -972,6 +1095,11 @@ public class WebPlayerApi implements Process {
 
     private boolean isHttp(String url) {
         return !TextUtils.isEmpty(url) && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
+    /** 路径段编码：文件名里的中文、空格都要转义，斜杠不能转义。 */
+    private String encodeSegment(String value) {
+        return encode(value);
     }
 
     private String encode(String value) {
