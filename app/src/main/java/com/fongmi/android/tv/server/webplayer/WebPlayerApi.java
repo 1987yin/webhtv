@@ -399,11 +399,14 @@ public class WebPlayerApi implements Process {
                         if (channel == null) continue;
                         java.util.List<String> urls = channel.getUrls();
                         if (urls.isEmpty() || TextUtils.isEmpty(urls.get(0))) continue;
-                        // webview:// 这类是 App 内嵌网页频道，浏览器端拿不到可直接播放的地址。
-                        if (urls.get(0).startsWith("webview://") || urls.get(0).startsWith("file://")) continue;
+                        // webview:// 是 App 内嵌网页频道：浏览器本身就是网页渲染器，
+                        // 不去剥掉它，标记成网页频道交给前端直接打开（不按媒体流处理）。
+                        boolean web = urls.get(0).startsWith("webview://");
+                        if (!web && urls.get(0).startsWith("file://")) continue;
                         com.google.gson.JsonObject c = new com.google.gson.JsonObject();
                         c.addProperty("name", channel.getName());
                         c.addProperty("url", urls.get(0));
+                        if (web) c.addProperty("web", true);
                         if (!TextUtils.isEmpty(channel.getUa())) c.addProperty("ua", channel.getUa());
                         if (!TextUtils.isEmpty(channel.getReferer())) c.addProperty("referer", channel.getReferer());
                         channels.add(c);

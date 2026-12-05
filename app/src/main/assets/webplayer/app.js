@@ -586,6 +586,24 @@
         }).finally(function () { busy(false); });
     }
 
+    /** webview:// 频道就是网页直播：浏览器自己就是渲染器，去掉协议头在新窗口打开。 */
+    function openWebChannel(channel) {
+        var real = String(channel.url || '').replace(/^webview:\/\//i, '');
+        if (!/^https?:\/\//i.test(real)) {
+            showBanner('这个频道没有可直接打开的网页地址');
+            return;
+        }
+        log('web channel', channel.name, real.substring(0, 80));
+        var win = null;
+        try { win = window.open(real, '_blank', 'noopener'); } catch (e) { }
+        if (!win) {
+            // 被浏览器拦了弹窗：退回当前窗口打开，浏览器返回键还能回来。
+            location.href = real;
+            return;
+        }
+        showBanner('已在浏览器窗口打开网页频道：' + (channel.name || ''));
+    }
+
     function renderLive(view) {
         el.detail.hidden = true;
         el.grid.hidden = false;
@@ -641,6 +659,7 @@
 
     /** 频道直接起播：ua/referer 交给代理补头，其余交给原有引擎流程。 */
     function playChannel(channel) {
+        if (channel && (channel.web || /^webview:\/\//i.test(channel.url || ''))) return openWebChannel(channel);
         var headers = {};
         if (channel.ua) headers['User-Agent'] = channel.ua;
         if (channel.referer) headers['Referer'] = channel.referer;
