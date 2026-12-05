@@ -76,6 +76,18 @@
                     </select>
                     <button id="btnFull" class="ghost" type="button">全屏</button>
                     <button id="btnOsd" class="ghost" type="button">屏显常驻</button>
+                    <button id="btnLink" class="ghost" type="button">链接</button>
+                </div>
+            </div>
+            <div id="linkBox" class="link-box" hidden>
+                <div class="link-head">
+                    <span>当前播放</span>
+                    <button id="linkClose" class="ghost" type="button">关闭</button>
+                </div>
+                <p id="linkMeta" class="link-meta"></p>
+                <p id="linkUrl" class="link-url"></p>
+                <div class="fallback-actions">
+                    <button id="linkCopy" class="primary" type="button">复制地址</button>
                 </div>
             </div>
             <div id="gestureHud" class="gesture-hud" hidden></div>
@@ -88,6 +100,7 @@
                     <button id="fbOpen" class="primary" type="button">用本机播放器打开</button>
                     <button id="fbRetry" class="ghost" type="button">仍在网页里试</button>
                     <button id="fbNative" class="ghost" type="button" hidden>原生解码试试</button>
+                    <button id="fbM3u" class="ghost" type="button" hidden>下载 m3u 交给播放器</button>
                 </div>
                 <label class="fallback-remember"><input id="fbRemember" type="checkbox"> 以后自动交给本机播放器</label>
             </div>

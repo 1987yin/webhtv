@@ -62,6 +62,12 @@
         fbOpen: document.getElementById('fbOpen'),
         fbRetry: document.getElementById('fbRetry'),
         fbNative: document.getElementById('fbNative'),
+        fbM3u: document.getElementById('fbM3u'),
+        linkBox: document.getElementById('linkBox'),
+        linkMeta: document.getElementById('linkMeta'),
+        linkUrl: document.getElementById('linkUrl'),
+        linkCopy: document.getElementById('linkCopy'),
+        linkClose: document.getElementById('linkClose'),
         fbRemember: document.getElementById('fbRemember')
     };
 
@@ -1086,6 +1092,7 @@
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
         el.fbOpen.textContent = canDirect(view) ? '复制直链' : '用本机播放器打开';
+        el.fbM3u.hidden = noHandoff || !view;
         // 只有本来没走原生解码的线路才给这个按钮，方便对比"引擎失败 vs 浏览器真不支持"。
         el.fbNative.hidden = !view || pickEngine(view.target) === 'native';
         el.fallbackUrl.dataset.url = real;
@@ -1101,7 +1108,7 @@
     /** 只留主机和路径，去掉长查询串，方便肉眼确认到底是直链还是代理。 */
     function shortUrl(url) {
         try {
-            var clean = String(url || '').replace(/^https?:\/\//, '').split('?')[0].split('#')[0];
+            var clean = String(url || '').replace(/^https?:\/\//, '').split('#')[0];
             return clean.length > 72 ? clean.substring(0, 72) + '…' : clean;
         } catch (e) { return ''; }
     }
@@ -1137,11 +1144,11 @@
     }
 
     /** 生成 m3u 交给系统默认播放器：地址里带令牌，播放器只需要会发 HTTP 请求。 */
-    function handoff(view) {
+    function handoff(view, forceM3u) {
         if (!view) return;
-        // 本来就能直连的源，不要再包一层 playlist.m3u 交给播放器：
-        // 直接把裸地址复制出来，粘贴到本机播放器成功率最高，也少一层解析。
-        if (canDirect(view)) {
+        // 本来就能直连的源，默认直接复制裸地址；forceM3u 时仍生成播放列表，
+        // 交给只认 m3u 的播放器（比如海阔视界开 avi 那条）。
+        if (!forceM3u && canDirect(view)) {
             var raw = absoluteTarget(view);
             log('handoff direct copy', raw.substring(0, 80));
             copyText(raw, '直链已复制，粘贴到本机播放器即可');
@@ -1163,7 +1170,22 @@
     }
 
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
+    /** 播放地址自查面板：完整 URL（带查询串）、实际在播地址、引擎与探测结果。 */
+    function showLinkBox() {
+        var view = state.fallbackView;
+        var target = view ? absoluteTarget(view) : '';
+        var playing = state.playingUrl || '';
+        var route = (view && view.drm && view.drm.key) ? '解密流' : (playing && playing === target ? '直链' : (playing ? '代理' : '未起播'));
+        var probe = state.lastProbe ? (state.lastProbe.container + '/' + state.lastProbe.codec + (state.lastProbe.live ? ' 直播' : ' 点播')) : '未探测';
+        var engine = playing ? pickEngine(playing) : (view ? pickEngine(view.target) : '');
+        el.linkMeta.textContent = '引擎 ' + (engine || '-') + ' · 线路 ' + route + ' · 探测 ' + probe
+                + (state.lastError ? ' · 最近错误：' + state.lastError : '');
+        el.linkUrl.textContent = playing || target || '（无地址）';
+        el.linkBox.hidden = false;
+    }
+
     function failPlay(text) {
+        state.lastError = text || '';
         var view = state.fallbackView;
         // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
         // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
@@ -1546,7 +1568,14 @@
         if (!isControlTarget(event.target)) event.preventDefault();
     });
 
-    el.fbOpen.onclick = function () { handoff(state.fallbackView); };
+    el.fbOpen.onclick = function () { handoff(state.fallbackView, false); };
+    el.fbM3u.onclick = function () { handoff(state.fallbackView, true); };
+    el.btnLink.onclick = function () { showLinkBox(); };
+    el.linkClose.onclick = function () { el.linkBox.hidden = true; };
+    el.linkCopy.onclick = function () {
+        var text = el.linkUrl.textContent || '';
+        if (text) copyText(text, '已复制播放地址');
+    };
     el.fbCopy.onclick = function () {
         var text = (el.fallbackUrl.dataset.url || '').trim();
         if (text) copyText(text, '已复制线路地址');

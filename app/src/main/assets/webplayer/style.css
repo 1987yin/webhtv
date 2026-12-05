@@ -321,3 +321,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .episodes { padding: 10px 12px; display: flex; gap: 8px; flex-wrap: wrap; overflow: auto; flex: none; max-height: 28vh; }
 
 .loading { position: fixed; right: 14px; bottom: 14px; background: var(--panel); border: 1px solid var(--line); padding: 7px 12px; border-radius: 6px; color: var(--dim); font-size: 12px; z-index: 30; }
+.link-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(92%, 640px); padding: 14px 16px; border-radius: 12px; background: rgba(10, 14, 22, .94); border: 1px solid rgba(255,255,255,.14); color: #dbe3ef; font-size: 13px; }
+.link-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.link-meta { margin: 0 0 8px; color: #9fb3c8; font-size: 12px; line-height: 1.5; word-break: break-all; }
+.link-url { margin: 0 0 10px; max-height: 30vh; overflow: auto; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.06); color: #9fd8ff; font-size: 12px; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
