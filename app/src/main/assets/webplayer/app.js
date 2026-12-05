@@ -797,14 +797,36 @@
         var headers = {};
         if (channel.ua) headers['User-Agent'] = channel.ua;
         if (channel.referer) headers['Referer'] = channel.referer;
+        // 频道可能有多条线路：先播第一条，失败后由 retryLiveLine 顺序换下一条。
+        var lines = (channel.urls && channel.urls.length) ? channel.urls.slice() : [channel.url];
         var view = {
             view: 'play', item: null, index: 0,
-            group: { flag: '', episodes: [{ name: channel.name, url: channel.url }] },
-            ep: { name: channel.name, url: channel.url },
-            target: channel.url, headers: headers, drm: null, title: channel.name
+            group: { flag: '', episodes: [{ name: channel.name, url: lines[0] }] },
+            ep: { name: channel.name, url: lines[0] },
+            target: lines[0], headers: headers, drm: null, title: channel.name,
+            liveLines: lines, liveLine: 0
         };
         pushView(view);
         applyView();
+    }
+
+    /** 直播换线：当前线路两条通路都失败后，自动试这个频道的下一条线路。 */
+    function retryLiveLine(view, reason) {
+        if (!view || !view.liveLines || view.liveLine + 1 >= view.liveLines.length) return false;
+        view.liveLine++;
+        view.target = view.liveLines[view.liveLine];
+        view.ep.url = view.target;
+        view.group.episodes[0].url = view.target;
+        view.liveTried = {};
+        view.liveLink = null;
+        destroyEngine();
+        hideFallback();
+        state.fallbackView = view;
+        state.retrying = false;
+        log('live switch line', (view.liveLine + 1) + '/' + view.liveLines.length, reason || '', shortUrl(view.target));
+        showBanner('当前线路失败，自动换线重试（' + (view.liveLine + 1) + '/' + view.liveLines.length + '）', true);
+        startVideo(view);
+        return true;
     }
 
     /* ---------------- 本地文件 ---------------- */
@@ -1237,6 +1259,7 @@
                     return;
                 }
             }
+            if (retryLiveLine(view, detail)) return;
             failPlay(mode
                     ? '直播两条通路都失败了（' + detail + '），请换一条线路或交给本机播放器。'
                     : 'TS 流播放失败（' + detail + '），请换一条线路。');
@@ -1382,6 +1405,8 @@
     function failPlay(text) {
         state.lastError = text || '';
         var view = state.fallbackView;
+        // 直播频道的多条线路：当前线路失败就自动换下一条，最后一条才进兜底。
+        if (view && view.liveLines && retryLiveLine(view, text)) return;
         // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
         // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
         // 直播的两条通路由 liveTry 自己换，不能再走"代理失败换直链"的通用重试：
@@ -1575,7 +1600,14 @@
         }
         var sw = window.innerWidth || 1;
         var sh = window.innerHeight || 1;
-        var scale = Math.min(sw, sh) / Math.max(sw, sh);
+        // 按画面内容而不是整个 video 盒子算缩放：video 在竖屏里通常上下留黑边，
+        // 直接缩盒子会把实际画面越转越小。转完后要让画面“盖住”整个屏幕。
+        var cw = v.videoWidth || sw;
+        var ch = v.videoHeight || sh;
+        var fit = Math.min(sw / cw, sh / ch);
+        var dw = cw * fit;
+        var dh = ch * fit;
+        var scale = Math.max(sw / dh, sh / dw);
         v.style.transformOrigin = 'center center';
         v.style.transform = 'rotate(' + deg + 'deg) scale(' + scale.toFixed(4) + ')';
     }

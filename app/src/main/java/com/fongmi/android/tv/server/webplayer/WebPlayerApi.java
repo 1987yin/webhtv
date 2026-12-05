@@ -495,6 +495,22 @@ public class WebPlayerApi implements Process {
                         c.addProperty("name", channel.getName());
                         c.addProperty("url", play);
                         if (web) c.addProperty("web", true);
+                        // 一个频道可能挂多条线路，App 原生会在失败时自动换线；
+                        // 网页端把全部线路一起下发，前端失败后按顺序重试。
+                        if (!web) {
+                            com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+                            for (String line : urls) {
+                                if (TextUtils.isEmpty(line)) continue;
+                                String one = line.split("\\$")[0];
+                                if (TextUtils.isEmpty(one) || one.startsWith("file://") || one.startsWith("webview://")) continue;
+                                boolean dup = false;
+                                for (com.google.gson.JsonElement exist : list) {
+                                    if (one.equals(exist.getAsString())) { dup = true; break; }
+                                }
+                                if (!dup) list.add(one);
+                            }
+                            if (list.size() > 1) c.add("urls", list);
+                        }
                         if (!TextUtils.isEmpty(channel.getUa())) c.addProperty("ua", channel.getUa());
                         if (!TextUtils.isEmpty(channel.getReferer())) c.addProperty("referer", channel.getReferer());
                         channels.add(c);
@@ -512,6 +528,30 @@ public class WebPlayerApi implements Process {
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "live failed: %s", e.getMessage());
             return "{\"error\":\"直播配置不可用\"}";
+        }
+    }
+
+    private String resolveConfigRelative(String configKey, String url) {
+        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(configKey) || !isHttp(configKey)) return url;
+        if (isHttp(url) || url.startsWith("rtp://") || url.startsWith("udp://")) return url;
+        try {
+            // Live.objectFrom 已经先用 UrlUtil 把 ./ 换成了 file://tvbox/，这里要还原回相对路径。
+            String rel = url;
+            if (rel.startsWith("file://tvbox/")) rel = "./" + rel.substring("file://tvbox/".length());
+            if (!rel.startsWith("./") && !rel.startsWith("../")) return url;
+            java.net.URL base = new java.net.URL(configKey);
+            String path = base.getPath() == null ? "" : base.getPath();
+            int slash = path.lastIndexOf('/');
+            String dir = slash >= 0 ? path.substring(0, slash + 1) : "/";
+            rel = rel.startsWith("./") ? rel.substring(2) : rel;
+            while (rel.startsWith("../")) {
+                rel = rel.substring(3);
+                int cut = dir.endsWith("/") ? dir.lastIndexOf('/', dir.length() - 2) : dir.lastIndexOf('/');
+                dir = cut >= 0 ? dir.substring(0, cut + 1) : "/";
+            }
+            return new java.net.URL(base.getProtocol(), base.getHost(), base.getPort(), dir + rel).toString();
+        } catch (Throwable e) {
+            return url;
         }
     }
 
@@ -534,6 +574,9 @@ public class WebPlayerApi implements Process {
             for (com.google.gson.JsonElement element : elements) {
                 com.fongmi.android.tv.bean.Live live = com.fongmi.android.tv.bean.Live.objectFrom(element, spider);
                 if (live == null || TextUtils.isEmpty(live.getName())) continue;
+                // 仓库里的 ./lib/live.txt 是相对配置地址的，Live 默认按本地 tvbox 目录解析；
+                // 网页端按接口地址把它还原成远程地址，避免因为本地没这份文件而整条直播为空。
+                live.setUrl(resolveConfigRelative(configKey, live.getUrl()));
                 try {
                     com.fongmi.android.tv.api.parser.LiveParser.start(live);
                 } catch (Throwable e) {
@@ -541,6 +584,13 @@ public class WebPlayerApi implements Process {
                 }
                 result.add(live);
             }
+            int channels = 0;
+            for (com.fongmi.android.tv.bean.Live item : result) {
+                for (com.fongmi.android.tv.bean.Group group : item.getGroups()) {
+                    if (group != null) channels += group.getChannel().size();
+                }
+            }
+            SpiderDebug.log(TAG, "live config key=%s lives=%s channels=%s", shortUrl(configKey), result.size(), channels);
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "live config failed %s: %s", shortUrl(configKey), e.getMessage());
         }
@@ -958,8 +1008,11 @@ public class WebPlayerApi implements Process {
             Map<String, String> resolved = WebPageLiveResolver.resolve(App.get(), target, 20000);
             String media = resolved.remove("__media");
             Map<String, Object> body = new java.util.LinkedHashMap<>();
+            // 直链交给浏览器会撞 CORS/防盗链，统一走本机 /stream 代理，并把页面拿到的请求头带下去。
+            String proxy = STREAM + "?u=" + URLEncoder.encode(media, StandardCharsets.UTF_8)
+                    + "&h=" + URLEncoder.encode(App.gson().toJson(resolved), StandardCharsets.UTF_8);
             body.put("mode", "stream");
-            body.put("target", media);
+            body.put("target", proxy);
             body.put("headers", resolved);
             body.put("engine", media.toLowerCase(Locale.ROOT).contains(".m3u8") ? "hls"
                     : media.toLowerCase(Locale.ROOT).contains(".flv") ? "flv" : "auto");
