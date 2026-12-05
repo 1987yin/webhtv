@@ -59,6 +59,7 @@
         btnPrev: document.getElementById('btnPrev'),
         btnNext: document.getElementById('btnNext'),
         btnFull: document.getElementById('btnFull'),
+        btnRotate: document.getElementById('btnRotate'),
         btnOsd: document.getElementById('btnOsd'),
         btnLink: document.getElementById('btnLink'),
         fallback: document.getElementById('fallback'),
@@ -1562,17 +1563,27 @@
         return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
     }
 
-    function lockOrientationToVideo() {
+    function lockOrientation(want, quiet) {
         // 电脑上的浏览器窗口不能也不该被锁方向，只在手机/平板上申请。
         if (!isMobileDevice()) return;
         var orientation = window.screen && window.screen.orientation;
         if (!orientation || typeof orientation.lock !== 'function') return;
-        var want = videoIsLandscape() ? 'landscape' : 'portrait';
         try {
             var result = orientation.lock(want);
-            if (result && result.catch) result.catch(function () { });
+            if (result && result.catch) result.catch(function () {
+                if (!quiet) tip('这个浏览器不允许锁定方向，请在系统里手动旋转');
+            });
         } catch (e) {
         }
+    }
+
+    /** 自动模式：跟随画面宽高比；手动模式：用户点了旋转按钮，就按他选的方向。 */
+    function lockOrientationToVideo() {
+        if (state.rotateMode === 'landscape' || state.rotateMode === 'portrait') {
+            lockOrientation(state.rotateMode, true);
+            return;
+        }
+        lockOrientation(videoIsLandscape() ? 'landscape' : 'portrait', true);
     }
 
     function unlockOrientation() {
@@ -1595,8 +1606,29 @@
     // 进出全屏：按画面宽高比锁定/恢复屏幕方向；画面元数据晚到时再按真实比例补一次。
     function onFullscreenChange() {
         var full = !!(document.fullscreenElement || document.webkitFullscreenElement);
-        if (full) lockOrientationToVideo();
-        else unlockOrientation();
+        if (full) {
+            lockOrientationToVideo();
+        } else {
+            // 退出全屏回到自动模式，下次全屏重新按画面比例判断。
+            state.rotateMode = 'auto';
+            unlockOrientation();
+        }
+    }
+
+    /** 手动旋转：全屏时在横/竖之间切换，次数不限；再按全屏时回到自动。 */
+    function rotateManually() {
+        if (!(document.fullscreenElement || document.webkitFullscreenElement)
+                && !(el.video.webkitDisplayingFullscreen)) {
+            tip('先进入全屏，再用旋转按钮切横竖屏');
+            return;
+        }
+        var current = state.rotateMode === 'auto'
+                ? (videoIsLandscape() ? 'landscape' : 'portrait')
+                : state.rotateMode;
+        var next = current === 'landscape' ? 'portrait' : 'landscape';
+        state.rotateMode = next;
+        lockOrientation(next, false);
+        showHud(next === 'landscape' ? '横屏' : '竖屏');
     }
 
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -2057,6 +2089,9 @@
         else closeSitePanel();
     };
     el.sitePanel.onclick = function (event) { event.stopPropagation(); };
+    el.btnRotate.onclick = rotateManually;
+    // 电脑端不提供旋转，避免误点后画面被无意义地锁方向。
+    if (!isMobileDevice()) el.btnRotate.hidden = true;
     el.sourceBtn.onclick = showRepos;
     el.repoBtn.onclick = showRepos;
     el.siteFilter.oninput = function () {
