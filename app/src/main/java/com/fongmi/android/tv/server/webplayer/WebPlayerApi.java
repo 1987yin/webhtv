@@ -375,6 +375,10 @@ public class WebPlayerApi implements Process {
             return new String[]{"ts", codecOf(buffer, length, "hvc1", "hevc", "hev1", "hevc", "avc1", "h264", "av01", "av1")};
         }
         if (length >= 4 && buffer[0] == 'F' && buffer[1] == 'L' && buffer[2] == 'V') return new String[]{"flv", "h264"};
+        // 无后缀地址也可能是 HLS：按文本头认，别一律当 unknown 交给原生。
+        if (length >= 7 && new String(buffer, 0, 7, java.nio.charset.StandardCharsets.ISO_8859_1).equals("#EXTM3U")) {
+            return new String[]{"m3u8", "unknown"};
+        }
         return new String[]{"unknown", "unknown"};
     }
 

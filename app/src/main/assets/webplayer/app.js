@@ -61,6 +61,7 @@
         fbCopy: document.getElementById('fbCopy'),
         fbOpen: document.getElementById('fbOpen'),
         fbRetry: document.getElementById('fbRetry'),
+        fbNative: document.getElementById('fbNative'),
         fbRemember: document.getElementById('fbRemember')
     };
 
@@ -880,6 +881,8 @@
     function pickEngine(url) {
         var lower = (url || '').toLowerCase();
         if (lower.indexOf('.flv') >= 0) return 'flv';
+        // 音频直接交给 <video> 原生解码，别丢给 HLS/flv 引擎。
+        if (/\.(mp3|m4a|aac|ogg|oga|wav|flac)(\?|$)/.test(lower)) return 'native';
         if (lower.indexOf('.mp4') >= 0 || lower.indexOf('.m4v') >= 0 || lower.indexOf('.webm') >= 0
             || lower.indexOf('.mkv') >= 0 || lower.indexOf('.mov') >= 0) return 'native';
         if (lower.indexOf('m3u8') >= 0) return 'hls';
@@ -971,6 +974,10 @@
         var container = state.lastProbe && state.lastProbe.container;
         if (engine === 'auto' && container === 'ts') engine = 'mpegts';
         if (engine === 'auto' && container === 'flv') engine = 'flv';
+        if (engine === 'auto' && container === 'm3u8') engine = 'hls';
+        // 探测不出容器（音频、普通 http 文件）就交给原生 <video>，别默认套 hls.js：
+        // 直链重试时 auto 走 HLS 会把 mp3 当播放列表加载，必然失败。
+        if (engine === 'auto' && container === 'unknown') engine = 'native';
         var route = (view.drm && view.drm.key) ? '解密流'
                 : (url === view.target ? '直链播放' : '代理播放');
         showBanner(route + ' · ' + shortUrl(url));
@@ -1079,6 +1086,8 @@
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
         el.fbOpen.textContent = canDirect(view) ? '复制直链' : '用本机播放器打开';
+        // 只有本来没走原生解码的线路才给这个按钮，方便对比"引擎失败 vs 浏览器真不支持"。
+        el.fbNative.hidden = !view || pickEngine(view.target) === 'native';
         el.fallbackUrl.dataset.url = real;
         el.fbRemember.checked = state.handoff === 'always';
         state.fallbackView = view;
@@ -1541,6 +1550,16 @@
     el.fbCopy.onclick = function () {
         var text = (el.fallbackUrl.dataset.url || '').trim();
         if (text) copyText(text, '已复制线路地址');
+    };
+    el.fbNative.onclick = function () {
+        var view = state.fallbackView;
+        if (!view) return;
+        hideFallback();
+        state.engineStarted = false;
+        state.playingUrl = absoluteTarget(view);
+        armWatchdog();
+        playNative(absoluteTarget(view));
+        showBanner('改用原生解码试试 · ' + shortUrl(state.playingUrl));
     };
     el.fbRetry.onclick = function () {
         var view = state.fallbackView;
