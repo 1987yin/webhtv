@@ -10,7 +10,15 @@
 <div id="app">
     <header class="bar">
         <button id="btnHome" class="ghost" title="回到首页">首页</button>
-        <select id="siteSelect" title="切换站点"></select>
+        <div id="sitePick" class="site-pick">
+            <button id="siteBtn" class="ghost site-btn" title="切换站点（可输入拼音或汉字筛选）">
+                <span id="siteLabel">站点</span><span class="caret">▾</span>
+            </button>
+            <div id="sitePanel" class="site-panel" hidden>
+                <input id="siteFilter" type="search" placeholder="输入站点名、拼音或首字母筛选" autocomplete="off" spellcheck="false">
+                <div id="siteList" class="site-list"></div>
+            </div>
+        </div>
         <form id="searchForm" class="search">
             <input id="searchInput" type="search" placeholder="搜索影片…" autocomplete="off">
             <button type="submit" class="ghost">搜索</button>

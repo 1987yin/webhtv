@@ -554,6 +554,12 @@ public class VodApi implements Process {
                 JsonObject item = new JsonObject();
                 item.addProperty("key", site.getKey());
                 item.addProperty("name", site.getName());
+                // 网页端站点选择框可以输入拼音筛站点；全拼与首字母在服务端算好，前端不用背拼音表。
+                String[] pinyin = pinyinOf(site.getName());
+                if (!pinyin[0].isEmpty()) {
+                    item.addProperty("py", pinyin[0]);
+                    item.addProperty("initial", pinyin[1]);
+                }
                 item.addProperty("api", baseUrl + "?key=" + encode(site.getKey()) + suffix);
                 item.addProperty("type", "4");
                 item.addProperty("searchable", site.isSearchable() ? 1 : 0);
@@ -576,6 +582,31 @@ public class VodApi implements Process {
         config.add("rules", rules == null ? new JsonArray() : GSON.toJsonTree(rules));
         config.add("lives", new JsonArray());
         return config;
+    }
+
+    /**
+     * 站点名的拼音：{全拼, 首字母}，都转小写并去掉声调，方便前端按字母筛。
+     * 用系统自带的 ICU 转写（API 29+），低版本或异常时返回空串，前端退回按中文名匹配。
+     */
+    static String[] pinyinOf(String name) {
+        if (TextUtils.isEmpty(name) || android.os.Build.VERSION.SDK_INT < 29) return new String[]{"", ""};
+        try {
+            android.icu.text.Transliterator transliterator = android.icu.text.Transliterator.getInstance("Han-Latin");
+            String latin = transliterator.transliterate(name);
+            String plain = java.text.Normalizer.normalize(latin, java.text.Normalizer.Form.NFD)
+                    .replaceAll("\\p{M}+", "").toLowerCase(java.util.Locale.US);
+            StringBuilder full = new StringBuilder();
+            StringBuilder initial = new StringBuilder();
+            for (String token : plain.split("\\s+")) {
+                String letters = token.replaceAll("[^a-z]", "");
+                if (letters.isEmpty()) continue;
+                full.append(letters);
+                initial.append(letters.charAt(0));
+            }
+            return new String[]{full.toString(), initial.toString()};
+        } catch (Throwable e) {
+            return new String[]{"", ""};
+        }
     }
 
     /**

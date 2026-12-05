@@ -40,6 +40,42 @@ html, body {
     flex-wrap: wrap;
 }
 
+.site-pick { position: relative; }
+
+.site-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 42vw; }
+.site-btn .caret { font-size: 11px; opacity: .7; }
+#siteLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.site-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 20;
+    width: min(78vw, 320px);
+    padding: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .45);
+}
+
+.site-panel input { width: 100%; box-sizing: border-box; }
+
+.site-list { max-height: 46vh; overflow-y: auto; margin-top: 6px; }
+
+.site-item {
+    padding: 8px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.site-item:hover, .site-item.active { background: rgba(255, 255, 255, .08); }
+.site-item.current { color: var(--accent-on); }
+.site-empty { padding: 10px 9px; color: #98a2b3; }
+
 select, input {
     background: #0d1014;
     color: var(--text);

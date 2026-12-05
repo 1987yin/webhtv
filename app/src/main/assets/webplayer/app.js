@@ -12,7 +12,12 @@
     };
 
     var el = {
-        siteSelect: document.getElementById('siteSelect'),
+        sitePick: document.getElementById('sitePick'),
+        siteBtn: document.getElementById('siteBtn'),
+        siteLabel: document.getElementById('siteLabel'),
+        sitePanel: document.getElementById('sitePanel'),
+        siteFilter: document.getElementById('siteFilter'),
+        siteList: document.getElementById('siteList'),
         searchForm: document.getElementById('searchForm'),
         searchInput: document.getElementById('searchInput'),
         cats: document.getElementById('cats'),
@@ -182,14 +187,8 @@
             state.site = site.key;
             state.style = site.style || null;
             state.titleLines = Number(data.titleLines) || 0;
-            el.siteSelect.innerHTML = '';
-            state.sites.forEach(function (item) {
-                var option = document.createElement('option');
-                option.value = item.key;
-                option.textContent = item.name || item.key;
-                option.selected = item.key === state.site;
-                el.siteSelect.appendChild(option);
-            });
+            updateSiteLabel();
+            renderSiteList('');
             applyStyle();
             applyTitleLines();
             log('sites', state.sites.length, 'current', state.site);
@@ -346,7 +345,7 @@
         if (siteKey && siteKey !== state.site) {
             state.site = siteKey;
             state.style = siteOf(siteKey).style || null;
-            el.siteSelect.value = siteKey;
+            updateSiteLabel();
             localStorage.setItem('webplayer.site', siteKey);
             applyStyle();
         }
@@ -1000,11 +999,70 @@
         loadList(false);
     }
 
-    el.siteSelect.onchange = function () {
-        state.site = el.siteSelect.value;
-        state.style = siteOf(state.site).style || null;
-        localStorage.setItem('webplayer.site', state.site);
+    /* ---------------- 站点选择：可输入，按拼音/首字母/汉字筛 ---------------- */
+
+    /** 去掉空白并转小写：拼音输入常带空格，中文也可能误带空格。 */
+    function normWord(text) {
+        return String(text == null ? '' : text).toLowerCase().replace(/\s+/g, '');
+    }
+
+    /** 服务端在 config 里下发每个站点的全拼（py）与首字母（initial），中文名本身也能直接匹配。 */
+    function matchSite(site, word) {
+        if (!word) return true;
+        var name = String(site.name || site.key || '').toLowerCase();
+        if (name.indexOf(word) >= 0) return true;
+        if (String(site.py || '').toLowerCase().indexOf(word) >= 0) return true;
+        if (String(site.initial || '').toLowerCase().indexOf(word) >= 0) return true;
+        return false;
+    }
+
+    function renderSiteList(text) {
+        var word = normWord(text);
+        var list = state.sites.filter(function (site) { return matchSite(site, word); });
+        el.siteList.innerHTML = '';
+        if (!list.length) {
+            var empty = document.createElement('div');
+            empty.className = 'site-empty';
+            empty.textContent = '没有匹配的站点';
+            el.siteList.appendChild(empty);
+            return;
+        }
+        list.forEach(function (site) {
+            var row = document.createElement('div');
+            row.className = 'site-item' + (site.key === state.site ? ' current' : '');
+            row.textContent = site.name || site.key;
+            row.onclick = function () { selectSite(site.key); };
+            el.siteList.appendChild(row);
+        });
+    }
+
+    function updateSiteLabel() {
+        var site = siteOf(state.site);
+        el.siteLabel.textContent = site ? (site.name || site.key) : '站点';
+    }
+
+    function openSitePanel() {
+        el.sitePanel.hidden = false;
+        el.siteFilter.value = '';
+        renderSiteList('');
+        el.siteFilter.focus();
+    }
+
+    function closeSitePanel() {
+        el.sitePanel.hidden = true;
+    }
+
+    /** 切站点：跟原来的下拉一致，切完回首页列表；目录内换站时 openFolder 会自己处理。 */
+    function selectSite(key) {
+        if (!key) return;
+        closeSitePanel();
+        var changed = state.site !== key;
+        state.site = key;
+        state.style = siteOf(key).style || null;
+        localStorage.setItem('webplayer.site', key);
+        updateSiteLabel();
         applyStyle();
+        if (!changed) return;
         state.tid = '';
         state.folderName = '';
         state.mode = 'list';
@@ -1014,7 +1072,23 @@
         stack = [{ view: 'list', tid: '', mode: 'list', page: 1 }];
         try { history.replaceState({ i: 0 }, ''); } catch (e) { }
         loadList(true);
+    }
+
+    el.siteBtn.onclick = function (event) {
+        event.stopPropagation();
+        if (el.sitePanel.hidden) openSitePanel();
+        else closeSitePanel();
     };
+    el.sitePanel.onclick = function (event) { event.stopPropagation(); };
+    el.siteFilter.oninput = function () { renderSiteList(el.siteFilter.value); };
+    el.siteFilter.onkeydown = function (event) {
+        if (event.key === 'Escape') { closeSitePanel(); el.siteBtn.focus(); return; }
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        var first = state.sites.filter(function (site) { return matchSite(site, normWord(el.siteFilter.value)); })[0];
+        if (first) selectSite(first.key);
+    };
+    document.addEventListener('click', function () { if (!el.sitePanel.hidden) closeSitePanel(); });
 
     el.searchForm.onsubmit = function (event) {
         event.preventDefault();
