@@ -31,6 +31,8 @@ public final class TrickplayNative {
     private static volatile boolean ready;
     private static volatile String failure;
     private static volatile String nativeError;
+    /** 已解压的 FFmpeg 库目录，供直播转封装等其它 native 模块复用同一份 so。 */
+    private static volatile String libDirPath = "";
 
     private TrickplayNative() {
     }
