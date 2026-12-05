@@ -231,7 +231,7 @@ public final class VodSiteCatalog {
     /** 按配置标识取原始配置对象：支持数据库里的配置行，也支持网页端直接给的多仓接口地址。 */
     public static JsonObject configObject(String key) throws Exception {
         if (isConfigUrl(key)) return objectOf(key, 0);
-        return objectOf(findConfig(key), 0);
+        return objectOf(findConfig(key).getUrl(), 0);
     }
 
     public static Catalog catalogOf(JsonObject object) {
