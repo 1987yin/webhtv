@@ -8,7 +8,7 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false, pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
+        engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false, pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
@@ -151,7 +151,7 @@
             osd: { res: true, time: true, progress: true },
             playOrder: ['play', 'episodes', 'prev', 'next', 'speed', 'full', 'link', 'rotate'],
             playHidden: [],
-            homeOrder: ['home', 'live', 'file', 'smb', 'history', 'favorites', 'site'],
+            homeOrder: ['home', 'search', 'live', 'file', 'smb', 'history', 'favorites', 'site', 'settings'],
             homeHidden: []
         };
     }
@@ -172,6 +172,11 @@
         settings.playOrder = settings.playOrder.filter(function (key) { return key !== 'osd'; });
         settings.playHidden = (settings.playHidden || []).filter(function (key) { return key !== 'osd'; });
         if (!settings.homeOrder || !settings.homeOrder.length) settings.homeOrder = defaultSettings().homeOrder;
+        // 旧版设置里没有“搜索/设置”这两个可排序项：搜索补在首页后面，设置补在末尾。
+        if (settings.homeOrder.indexOf('search') < 0) settings.homeOrder.splice(1, 0, 'search');
+        if (settings.homeOrder.indexOf('settings') < 0) settings.homeOrder.push('settings');
+        // 设置永远允许排序但禁止隐藏。
+        settings.homeHidden = (settings.homeHidden || []).filter(function (key) { return key !== 'settings'; });
         applyLayout();
     }
 
@@ -180,7 +185,7 @@
         applyLayout();
     }
 
-    var HOME_BUTTONS = { home: 'btnHome', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick' };
+    var HOME_BUTTONS = { home: 'btnHome', search: 'searchForm', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick', settings: 'btnSettings' };
     var PLAY_BUTTONS = { play: 'btnPlay', episodes: 'btnEpisodes', prev: 'btnPrev', next: 'btnNext', speed: 'speedSelect', full: 'btnFull', link: 'btnLink', rotate: 'btnRotate' };
 
     function applyLayout() {
@@ -199,12 +204,12 @@
             node.style.order = String(i);
             node.style.display = settings.playHidden.indexOf(key) >= 0 ? 'none' : '';
         }
-        el.btnSettings.style.order = '99';
+        // 设置按钮不参与隐藏，但和其它首页按钮一起参与排序；搜索表单也一样。
         el.btnSettings.style.display = '';
         el.btnRotate.style.order = String(settings.playOrder.length);
     }
 
-    function settingsList(container, labels, order, hidden, onChange) {
+    function settingsList(container, labels, order, hidden, onChange, locked) {
         container.innerHTML = '';
         order.forEach(function (key, index) {
             var row = document.createElement('div');
@@ -213,7 +218,9 @@
             label.style.flex = '1';
             var box = document.createElement('input');
             box.type = 'checkbox';
-            box.checked = hidden.indexOf(key) < 0;
+            box.checked = locked && locked.indexOf(key) >= 0 ? true : hidden.indexOf(key) < 0;
+            box.disabled = !!(locked && locked.indexOf(key) >= 0);
+            box.title = box.disabled ? '该项固定显示，不能隐藏' : '';
             box.onchange = function () {
                 var at = hidden.indexOf(key);
                 if (box.checked && at >= 0) hidden.splice(at, 1);
@@ -243,10 +250,10 @@
         document.getElementById('setOsdProgress').checked = !!settings.osd.progress;
         fillSearchScopes();
         var playLabels = { play: '播放/暂停', episodes: '选集', prev: '上一集', next: '下一集', speed: '倍速', full: '全屏', link: '链接', rotate: '旋转' };
-        var homeLabels = { home: '首页', live: '直播', file: '本地', smb: 'SMB', history: '历史', favorites: '收藏', site: '站点' };
+        var homeLabels = { home: '首页', search: '搜索框', live: '直播', file: '本地', smb: 'SMB', history: '历史', favorites: '收藏', site: '站点', settings: '设置' };
         var rebuild = function () {
             settingsList(document.getElementById('setPlayButtons'), playLabels, settings.playOrder, settings.playHidden, function () { saveSettings(); rebuild(); });
-            settingsList(document.getElementById('setHomeButtons'), homeLabels, settings.homeOrder, settings.homeHidden, function () { saveSettings(); rebuild(); });
+            settingsList(document.getElementById('setHomeButtons'), homeLabels, settings.homeOrder, settings.homeHidden, function () { saveSettings(); rebuild(); }, ['settings']);
         };
         rebuild();
     }
@@ -420,7 +427,23 @@
     /* ---------------- 基础工具 ---------------- */
 
     function log() {
-        try { console.log.apply(console, ['[webplayer]'].concat([].slice.call(arguments))); } catch (e) { }
+        var args = [].slice.call(arguments);
+        var text = args.map(function (v) { return String(v); }).join(' ');
+        try { console.log.apply(console, ['[webplayer]'].concat(args)); } catch (e) { }
+        // 浏览器控制台用户拿不到；关键失败同时发到手机端日志端点，方便一次性排查。
+        if (/hls error|probe failed|watchdog|fallback|video error|web resolve failed/i.test(text)) remoteLog(text);
+    }
+
+    function remoteLog(message) {
+        try {
+            var text = String(message || '').replace(/[\r\n]+/g, ' ').slice(0, 1500);
+            if (!text) return;
+            fetch(withToken('/webplayer/log?m=' + encodeURIComponent(text)), { cache: 'no-store', keepalive: true }).catch(function () { });
+        } catch (e) { }
+    }
+
+    function diagUrl(url) {
+        return String(url || '').replace(/([?&](?:k|h)=)[^&]*/g, '$1***').slice(0, 160);
     }
 
     function showBanner(text, sticky) {
@@ -502,6 +525,15 @@
     /** 后端 /livelink 已经给出 /webplayer/stream 代理地址，前端不能再套一层代理。 */
     function isOwnProxy(target) {
         return /\/webplayer\/(stream|cenc|live|file|smbfile)(\?|$)/.test(String(target || ''));
+    }
+
+    /** 从本机代理地址里取出上游原始地址，代理失败时用来尝试直链。 */
+    function originalTarget(target) {
+        if (!isOwnProxy(target)) return target;
+        try {
+            var value = new URL(target, location.href).searchParams.get('u');
+            return value ? decodeURIComponent(value) : '';
+        } catch (e) { return ''; }
     }
 
     function streamUrl(target, headers) {
@@ -958,6 +990,12 @@
         el.episodes.innerHTML = '';
         var live = !!state.liveCtx;
         var list = live ? liveChannels(state.liveCtx) : (state.group ? state.group.episodes : []);
+        if (live) renderLiveGroups(el.episodes, state.liveCtx);
+        el.btnPrev.textContent = live ? '频道-' : '上一集';
+        el.btnNext.textContent = live ? '频道+' : '下一集';
+        el.btnEpisodes.textContent = live ? '选频道' : '选集';
+        el.btnPrev.disabled = state.index <= 0;
+        el.btnNext.disabled = state.index >= list.length - 1;
         if (!list.length) return;
         list.forEach(function (ep, i) {
             var button = document.createElement('button');
@@ -966,11 +1004,6 @@
             button.onclick = function () { switchEpisode(i); };
             el.episodes.appendChild(button);
         });
-        el.btnPrev.textContent = live ? '频道-' : '上一集';
-        el.btnNext.textContent = live ? '频道+' : '下一集';
-        el.btnEpisodes.textContent = live ? '选频道' : '选集';
-        el.btnPrev.disabled = state.index <= 0;
-        el.btnNext.disabled = state.index >= list.length - 1;
         renderEpisodeSheet();
     }
 
@@ -980,6 +1013,7 @@
         var list = live ? liveChannels(state.liveCtx) : (state.group ? state.group.episodes : []);
         if (el.epSheetTitle) el.epSheetTitle.textContent = live ? '选频道' : '选集';
         el.epSheetList.innerHTML = '';
+        if (live) renderLiveGroups(el.epSheetList, state.liveCtx);
         list.forEach(function (ep, i) {
             var button = document.createElement('button');
             button.className = 'chip' + (i === state.index ? ' on' : '');
@@ -1144,6 +1178,42 @@
             card.onclick = function () { playLiveChannel(ctx, channelIndex); };
             el.grid.appendChild(card);
         });
+    }
+
+    function liveGroups(ctx) {
+        if (!ctx) return [];
+        var lives = state.lives || [];
+        var live = lives[Math.min(ctx.liveIndex || 0, Math.max(lives.length - 1, 0))];
+        return live && live.groups ? live.groups : [];
+    }
+
+    /** 播放页和选频道浮层都显示分组：只列当前分组的频道，换组时自动落到该组第一个频道。 */
+    function renderLiveGroups(container, ctx) {
+        var groups = liveGroups(ctx);
+        if (!groups.length) return;
+        groups.forEach(function (group, index) {
+            var chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'chip group-chip' + (index === (ctx.groupIndex || 0) ? ' on' : '');
+            chip.textContent = group.name || ('分组' + (index + 1));
+            chip.onclick = function () { switchLiveGroup(ctx, index); };
+            container.appendChild(chip);
+        });
+    }
+
+    function switchLiveGroup(ctx, index) {
+        var groups = liveGroups(ctx);
+        if (!ctx || !groups[index]) return;
+        ctx.groupIndex = index;
+        var view = topView();
+        var channels = liveChannels(ctx);
+        if (view && view.view === 'play' && view.liveCtx === ctx && channels.length) {
+            playLiveChannel(ctx, 0, view);
+            return;
+        }
+        state.index = 0;
+        renderPlayerEpisodes();
+        if (!channels.length) showBanner('这个分组没有频道', true);
     }
 
     /** 当前直播分组里的频道列表；播放页和频道浮层都用它，换频道不必退回列表。 */
@@ -1478,6 +1548,7 @@
         state.fallbackView = view;
         state.directTried = false;
         state.proxyTried = false;
+        state.hlsNativeTried = false;
         // 已在代理里的地址不再探测：相对代理地址对 /probe 来说没有令牌，必然报“不支持”。
         if (isOwnProxy(view.target)) {
             state.lastProbe = null;
@@ -1546,15 +1617,40 @@
         var hls = new window.Hls({ enableWorker: false, maxBufferLength: 30 });
         var retry = 0;
         hls.on(window.Hls.Events.ERROR, function (event, data) {
-            if (!data || !data.fatal) return;
-            log('hls error', data.type, data.details, 'retry=' + retry);
+            if (!data) return;
+            var response = data.response || {};
+            var detail = 'hls error type=' + (data.type || '') + ' details=' + (data.details || '')
+                    + ' fatal=' + !!data.fatal + ' code=' + (response.code || '')
+                    + ' text=' + String(response.text || '').slice(0, 80)
+                    + ' url=' + diagUrl(response.url || data.url || (data.frag && data.frag.url) || '')
+                    + ' src=' + diagUrl(el.video.currentSrc || '');
+            log(detail);
+            if (!data.fatal) return;
             // 网络错误只重试一次：无限 startLoad 会一直黑屏，用户永远等不到失败提示。
             if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && retry < 1) {
                 retry++;
                 hls.startLoad();
                 return;
             }
+            // hls.js 失败但浏览器声明支持原生 HLS 时，换原生解码再试一次。
+            if (!state.hlsNativeTried && el.video.canPlayType('application/vnd.apple.mpegurl')) {
+                state.hlsNativeTried = true;
+                try { hls.destroy(); } catch (e) { }
+                state.engine = null;
+                log('hls fatal, try native hls', diagUrl(url));
+                playNative(url);
+                return;
+            }
             failPlay('HLS 播放失败（' + (data.details || data.type) + '），请换一条线路。');
+        });
+        hls.on(window.Hls.Events.MANIFEST_LOADING, function (event, data) {
+            log('hls manifest loading', diagUrl(data && data.url));
+        });
+        hls.on(window.Hls.Events.MANIFEST_LOADED, function (event, data) {
+            log('hls manifest loaded levels=' + ((data && data.levels) || []).length);
+        });
+        hls.on(window.Hls.Events.LEVEL_LOADED, function (event, data) {
+            log('hls level loaded', data && data.details ? ('frags=' + (data.details.fragments || []).length) : '');
         });
         hls.loadSource(url);
         hls.attachMedia(el.video);
@@ -1663,12 +1759,16 @@
     function playNative(url) {
         el.video.src = url;
         el.video.onerror = function () {
+            var err = el.video.error || {};
+            log('video error code=' + (err.code || '') + ' message=' + (err.message || '')
+                    + ' src=' + diagUrl(el.video.currentSrc || el.video.src || ''));
             failPlay('浏览器无法解码该视频（可能是 MKV/HEVC 编码），可以交给本机播放器。');
         };
         playVideo();
     }
 
     function showFallback(view, info) {
+        remoteLog('fallback reason=' + ((info && info.hint) || '') + ' target=' + diagUrl(view && view.target));
         state.retrying = false;
         hideBanner();
         el.player.hidden = false;
@@ -1806,14 +1906,15 @@
         var live = !!(view && view.liveTried);
         var proxied = !!(view && state.playingUrl && state.playingUrl !== view.target
                 && !(view.drm && view.drm.key));
-        if (!live && proxied && !state.directTried) {
+        var direct = view ? originalTarget(view.target) : '';
+        if (!live && proxied && !state.directTried && direct && direct !== view.target) {
             state.directTried = true;
             state.retrying = true;
-            log('proxy failed, retry direct', view.target ? view.target.substring(0, 80) : '');
+            log('proxy failed, retry direct', diagUrl(direct));
             destroyEngine();
             // 常驻到出画面或再次失败为止，避免一闪而过看不到。
             showBanner('代理播放失败，已改用原始地址重试…', true);
-            playByEngine(view, view.target);
+            playByEngine(view, direct);
             return;
         }
         // FLV 现在默认走直链：直链被 CORS/防盗链挡住时，用代理再试一次。

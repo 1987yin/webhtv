@@ -67,6 +67,8 @@ public class WebPlayerApi implements Process {
     private static final String LIVE = PATH + "/live";
     /** 直播通路选择：后端探测后直接告诉前端该用直通代理还是转封装。 */
     private static final String LIVELINK = PATH + "/livelink";
+    /** 前端诊断日志：浏览器控制台用户看不到，转发到 App 日志里才拿得到。 */
+    private static final String LOG = PATH + "/log";
     /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
     private static final long PROBE_TTL = 3 * 60 * 1000L;
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -95,6 +97,7 @@ public class WebPlayerApi implements Process {
             if (!WebPlayerToken.check(token)) return unauthorized();
             if (PATH.equals(url) || (PATH + "/").equals(url)) return page();
             if (API.equals(url)) return api(session);
+            if (LOG.equals(url)) return clientLog(session);
             if (STREAM.equals(url)) return stream(session);
             if (CENC.equals(url)) return cenc(session);
             if (PROBE.equals(url)) return probe(session);
@@ -1266,6 +1269,10 @@ public class WebPlayerApi implements Process {
         if (liveSource && session.getMethod() == NanoHTTPD.Method.HEAD) {
             return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "video/mp2t", "");
         }
+        // 分片请求很多，只记播放列表和失败，避免把 App 日志刷满。
+        boolean playlistRequest = target.toLowerCase(Locale.ROOT).contains("m3u8");
+        if (playlistRequest) SpiderDebug.log(TAG, "stream start method=%s target=%s hkeys=%s",
+                session.getMethod(), shortUrl(target), headerMap(headers).keySet());
         Request.Builder builder = new Request.Builder().url(target);
         applyHeaders(builder, headers);
         String range = session.getHeaders().get("range");
@@ -1274,6 +1281,10 @@ public class WebPlayerApi implements Process {
         okhttp3.Response upstream = null;
         try {
             upstream = OkHttp.client(60000).newCall(builder.build()).execute();
+            if (playlistRequest || !upstream.isSuccessful()) {
+                SpiderDebug.log(TAG, "stream upstream code=%s mime=%s len=%s target=%s",
+                        upstream.code(), upstream.header("Content-Type"), upstream.header("Content-Length"), shortUrl(target));
+            }
             ResponseBody body = upstream.body();
             if (body == null) {
                 upstream.close();
@@ -1293,6 +1304,9 @@ public class WebPlayerApi implements Process {
             }
             if (isPlaylistHead(head, read)) {
                 return playlist(upstream, readAll(head, read, input), headers);
+            }
+            if (!upstream.isSuccessful()) {
+                SpiderDebug.log(TAG, "stream non-success body head=%s", new String(head, 0, read, StandardCharsets.UTF_8).replace('\n', ' '));
             }
             java.io.InputStream stream = read > 0
                     ? new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(head, 0, read), input)
@@ -1324,11 +1338,27 @@ public class WebPlayerApi implements Process {
         }
     }
 
+    /** 前端诊断日志（不含令牌）：浏览器看不到 console 时，用户在 App 日志里也能看到 HLS 失败原因。 */
+    private Response clientLog(IHTTPSession session) {
+        String message = session.getParms().get("m");
+        if (TextUtils.isEmpty(message)) return Nano.ok("");
+        message = message.replace('\r', ' ').replace('\n', ' ');
+        if (message.length() > 1600) message = message.substring(0, 1600) + "…";
+        SpiderDebug.log(TAG, "client %s", message);
+        return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "ok");
+    }
+
     private Response playlist(okhttp3.Response upstream, String text, String headers) throws IOException {
         try (upstream) {
-            if (!upstream.isSuccessful()) return Nano.error(status(upstream.code()), "Playlist HTTP " + upstream.code());
+            if (!upstream.isSuccessful()) {
+                SpiderDebug.log(TAG, "playlist rejected code=%s target=%s", upstream.code(), shortUrl(upstream.request().url().toString()));
+                return Nano.error(status(upstream.code()), "Playlist HTTP " + upstream.code());
+            }
             String head = text.startsWith("\uFEFF") ? text.substring(1) : text;
-            if (!head.trim().startsWith("#EXTM3U")) return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
+            if (!head.trim().startsWith("#EXTM3U")) {
+                SpiderDebug.log(TAG, "playlist invalid head=%s", head.length() > 80 ? head.substring(0, 80).replace('\n', ' ') : head.replace('\n', ' '));
+                return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
+            }
             HttpUrl base = upstream.request().url();
             String rewritten = rewrite(base, head, headers);
             SpiderDebug.log(TAG, "playlist bytes=%s->%s base=%s", text.length(), rewritten.length(), shortUrl(base.toString()));

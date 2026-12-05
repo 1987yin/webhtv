@@ -32,9 +32,9 @@ html, body {
     top: 0;
     z-index: 5;
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
-    padding: 10px 12px;
+    padding: 8px 10px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
     flex-wrap: wrap;
@@ -88,8 +88,9 @@ select, input {
 
 select:focus, input:focus { border-color: var(--accent-on); }
 
-.search { display: flex; gap: 8px; flex: 0 1 260px; min-width: 150px; }
-.search input { flex: 1; min-width: 0; }
+.search { display: flex; gap: 6px; flex: 0 0 120px; min-width: 100px; }
+.search input { flex: 1; min-width: 0; padding-left: 8px; padding-right: 8px; }
+.search .ghost { padding-left: 8px; padding-right: 8px; }
 
 .ghost {
     background: transparent;
@@ -321,6 +322,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .fallback-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .fallback-remember { color: var(--dim); font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .episodes { padding: 10px 12px; display: flex; gap: 8px; flex-wrap: wrap; overflow: auto; flex: none; max-height: 28vh; }
+.chip.group-chip { border-style: dashed; }
 
 .loading { position: fixed; right: 14px; bottom: 14px; background: var(--panel); border: 1px solid var(--line); padding: 7px 12px; border-radius: 6px; color: var(--dim); font-size: 12px; z-index: 30; }
 .link-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(92%, 640px); padding: 14px 16px; border-radius: 12px; background: rgba(10, 14, 22, .94); border: 1px solid rgba(255,255,255,.14); color: #dbe3ef; font-size: 13px; }

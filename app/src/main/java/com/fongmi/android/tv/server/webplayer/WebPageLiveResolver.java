@@ -132,6 +132,16 @@ final class WebPageLiveResolver {
         if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
         headers.put("Referer", page);
         headers.put("User-Agent", DESKTOP_UA);
+        // 部分 CDN 会同时校验 Origin/Accept；WebView 原请求带的这几个头一并补上。
+        try {
+            android.net.Uri uri = android.net.Uri.parse(page);
+            String host = uri.getHost();
+            if (host != null && !host.isEmpty()) headers.put("Origin", uri.getScheme() + "://" + host);
+        } catch (Throwable ignored) { }
+        headers.put("Accept", "*/*");
+        headers.put("Accept-Language", "zh-CN,zh;q=0.9");
+        SpiderDebug.log(TAG, "headers page=%s media=%s keys=%s cookieLen=%s",
+                shorten(page), shorten(mediaUrl), headers.keySet(), cookie == null ? 0 : cookie.length());
         return headers;
     }
 
