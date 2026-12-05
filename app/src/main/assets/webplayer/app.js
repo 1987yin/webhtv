@@ -967,7 +967,10 @@
         var container = state.lastProbe && state.lastProbe.container;
         if (engine === 'auto' && container === 'ts') engine = 'mpegts';
         if (engine === 'auto' && container === 'flv') engine = 'flv';
-        log('engine', engine, container || '', view.target ? view.target.substring(0, 80) : '');
+        var route = (view.drm && view.drm.key) ? '解密流'
+                : (url === view.target ? '直链播放' : '代理播放');
+        showBanner(route + ' · ' + shortUrl(url));
+        log('engine', engine, container || '', route, view.target ? view.target.substring(0, 80) : '');
         if (engine === 'flv' && window.flvjs && window.flvjs.isSupported()) return playFlv(url);
         if (engine === 'mpegts' && window.mpegts && window.mpegts.isSupported()) return playMpegts(url);
         if ((engine === 'hls' || engine === 'auto') && window.Hls && window.Hls.isSupported()) return playHls(url);
@@ -1080,6 +1083,14 @@
     function hideFallback() {
         el.fallback.hidden = true;
         el.video.style.display = '';
+    }
+
+    /** 只留主机和路径，去掉长查询串，方便肉眼确认到底是直链还是代理。 */
+    function shortUrl(url) {
+        try {
+            var clean = String(url || '').replace(/^https?:\/\//, '').split('?')[0].split('#')[0];
+            return clean.length > 72 ? clean.substring(0, 72) + '…' : clean;
+        } catch (e) { return ''; }
     }
 
     function canDirect(view) {
