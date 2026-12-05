@@ -1091,7 +1091,7 @@
         // 探测出的地址是网页（需要站点嗅探）时，交给本机播放器没有意义，只保留复制。
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
-        el.fbOpen.textContent = canDirect(view) ? '复制直链' : '用本机播放器打开';
+        el.fbOpen.textContent = canDirect(view) ? '复制并打开直链' : '用本机播放器打开';
         el.fbM3u.hidden = noHandoff || !view;
         // 只有本来没走原生解码的线路才给这个按钮，方便对比"引擎失败 vs 浏览器真不支持"。
         el.fbNative.hidden = !view || pickEngine(view.target) === 'native';
@@ -1150,8 +1150,16 @@
         // 交给只认 m3u 的播放器（比如海阔视界开 avi 那条）。
         if (!forceM3u && canDirect(view)) {
             var raw = absoluteTarget(view);
-            log('handoff direct copy', raw.substring(0, 80));
-            copyText(raw, '直链已复制，粘贴到本机播放器即可');
+            log('handoff direct copy+open', raw.substring(0, 80));
+            copyText(raw, '直链已复制，并已在新窗口打开');
+            // 复制的同时直接开一个新窗口：浏览器能放的原生就放，
+            // 放不了的会落到下载/外部应用，省得用户再去粘贴一次。
+            try {
+                var opened = window.open(raw, '_blank', 'noopener');
+                if (!opened) location.href = raw;
+            } catch (e) {
+                try { location.href = raw; } catch (e2) { }
+            }
             return;
         }
         var params = { u: view.target, t: view.title || '' };
