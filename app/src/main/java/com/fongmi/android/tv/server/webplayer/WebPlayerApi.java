@@ -515,8 +515,8 @@ public class WebPlayerApi implements Process {
     /** 本机分享的固定主机名：SMB 服务绑 127.0.0.1 高位端口，Web 端自己连自己。 */
     private String localShareHost() {
         try {
-            // 没开分享也把这一条列出来：自己连自己不需要局域网，点进去再告诉用户去开分享，
-            // 总比列表里什么都没有、看起来像「发现不了本机」强。
+            // 分享没开就没有共享可浏览，这条也不该出现：点了只会报错，看起来像坏了。
+            if (!SmbShareController.isSharing(App.get())) return "";
             return "127.0.0.1:" + SmbShareController.port(App.get());
         } catch (Throwable e) {
             return "";
@@ -535,9 +535,7 @@ public class WebPlayerApi implements Process {
             // 这里补一条，网页端才能直接发现「本机分享」。
             String local = localShareHost();
             if (!TextUtils.isEmpty(local)) {
-                boolean sharing = SmbShareController.isSharing(App.get());
-                items.add(smbItem("本机分享（" + SmbShareController.share(App.get())
-                        + (sharing ? "" : "，未启动") + "）", true, local, "", ""));
+                items.add(smbItem("本机分享（" + SmbShareController.share(App.get()) + "）", true, local, "", ""));
             }
             String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
             com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
