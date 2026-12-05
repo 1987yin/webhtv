@@ -69,7 +69,9 @@ final class WebPageLiveResolver {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
                         String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
-                        if (isMedia(url) && media.compareAndSet(null, url)) {
+                        String candidate = mediaCandidate(url);
+                        if (!candidate.isEmpty() && media.compareAndSet(null, candidate)) {
+                            url = candidate;
                             SpiderDebug.log(TAG, "captured %s", shorten(url));
                             latch.countDown();
                             // 截住媒体本体：页面只需要把地址发出来，不用真的把流灌进 WebView。
@@ -133,9 +135,48 @@ final class WebPageLiveResolver {
         return headers;
     }
 
-    private static boolean isMedia(String url) {
-        String lower = url == null ? "" : url.toLowerCase(Locale.ROOT);
-        return lower.contains(".m3u8") || lower.contains(".flv") || lower.contains(".mp4") || lower.contains(".ts?");
+    /**
+     * 从一次页面请求里取真正的媒体地址。
+     *
+     * <p>不能只看整条 URL 里有没有 .m3u8：CCTV 会先发一条播放统计
+     * {@code p.data.cctv.com/play.1.3?...gokey=...streamUrl%3D...index.m3u8...}，
+     * 媒体地址是参数值而不是请求路径，整串匹配会把统计接口当成直播源截走。
+     * 这里只看路径后缀；路径不是媒体时，再从查询参数里的 streamUrl 取真实地址。
+     */
+    private static String mediaCandidate(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            android.net.Uri uri = android.net.Uri.parse(url);
+            String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
+            if (path.endsWith(".m3u8") || path.endsWith(".flv") || path.endsWith(".mp4")
+                    || path.endsWith(".ts") || path.endsWith(".m4s")) return url;
+            String embedded = embeddedMedia(url);
+            if (!embedded.isEmpty()) return embedded;
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** 参数里塞着 streamUrl=... 的页面（CCTV 的统计请求就是这样带出真实地址的）。 */
+    private static String embeddedMedia(String url) {
+        try {
+            String query = android.net.Uri.parse(url).getQuery();
+            if (query == null) return "";
+            String decoded = android.net.Uri.decode(query);
+            int at = decoded.indexOf("streamUrl=");
+            if (at < 0) return "";
+            String value = decoded.substring(at + "streamUrl=".length());
+            int end = value.indexOf('&');
+            if (end >= 0) value = value.substring(0, end);
+            value = android.net.Uri.decode(value);
+            String lower = value.toLowerCase(Locale.ROOT);
+            String path = android.net.Uri.parse(value).getPath();
+            path = path == null ? "" : path.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("http") && (path.endsWith(".m3u8") || path.endsWith(".flv")
+                    || path.endsWith(".mp4") || path.endsWith(".ts"))) return value;
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private static String unquote(String value) {

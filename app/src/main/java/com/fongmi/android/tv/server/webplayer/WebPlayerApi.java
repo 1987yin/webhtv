@@ -1143,10 +1143,16 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "stream rejected: bad target");
             return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
         }
+        // 组播网关（/rtp/、rtp://）是无限直播流，不认 Range，也不该先发 HEAD 去探：
+        // Range 会被上游拒绝，HEAD 拿不到内容类型，mpegts.js 只能报 HttpStatusCodeInvalid。
+        boolean liveSource = target.contains("/rtp/") || target.startsWith("rtp://") || target.startsWith("udp://");
+        if (liveSource && session.getMethod() == NanoHTTPD.Method.HEAD) {
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "video/mp2t", "");
+        }
         Request.Builder builder = new Request.Builder().url(target);
         applyHeaders(builder, headers);
         String range = session.getHeaders().get("range");
-        if (!TextUtils.isEmpty(range)) builder.header("Range", range);
+        if (!liveSource && !TextUtils.isEmpty(range)) builder.header("Range", range);
         if (session.getMethod() == NanoHTTPD.Method.HEAD) builder.head();
         okhttp3.Response upstream = null;
         try {

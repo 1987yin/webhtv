@@ -1071,11 +1071,10 @@
         state.directTried = false;
         state.proxyTried = false;
         if (pickEngine(view.target) === 'live') {
-            // 直播也要探测：网关直接吐 TS 就走轻量直通代理，真 RTP 才进手机端转封装。
-            probeTarget(view.target, view.headers).then(function (info) {
-                state.lastProbe = info;
-                playByEngine(view, sourceUrl(view));
-            });
+            // /rtp/ 网关不能先探测：Range/HEAD 会被上游拒绝，还会白读一段直播流。
+            // 通路由后端 /livelink 决定，失败再由 liveTry 换另一条。
+            state.lastProbe = null;
+            playByEngine(view, sourceUrl(view));
             return;
         }
         probeTarget(view.target, view.headers).then(function (info) {
