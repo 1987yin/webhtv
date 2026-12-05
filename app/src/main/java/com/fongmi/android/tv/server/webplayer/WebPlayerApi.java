@@ -464,6 +464,11 @@ public class WebPlayerApi implements Process {
             if (host.isEmpty()) return smbHosts();
             // 本机分享用的是 SmbShareController 里现设的账号口令，没有也不该落到 smb_credentials。
             boolean local = isLocalShareHost(host);
+            if (local && "open".equals(act) || local && !share.isEmpty()) {
+                if (!SmbShareController.isSharing(App.get())) {
+                    return "{\"error\":\"本机 SMB 分享未启动：先在手机端点「SMB 服务」→ 分享\"}";
+                }
+            }
             String user = local ? SmbShareController.user(App.get()) : "";
             String password = local ? SmbShareController.password(App.get()) : "";
             String domain = "";
@@ -510,7 +515,8 @@ public class WebPlayerApi implements Process {
     /** 本机分享的固定主机名：SMB 服务绑 127.0.0.1 高位端口，Web 端自己连自己。 */
     private String localShareHost() {
         try {
-            if (!SmbShareController.isSharing(App.get())) return "";
+            // 没开分享也把这一条列出来：自己连自己不需要局域网，点进去再告诉用户去开分享，
+            // 总比列表里什么都没有、看起来像「发现不了本机」强。
             return "127.0.0.1:" + SmbShareController.port(App.get());
         } catch (Throwable e) {
             return "";
@@ -529,7 +535,9 @@ public class WebPlayerApi implements Process {
             // 这里补一条，网页端才能直接发现「本机分享」。
             String local = localShareHost();
             if (!TextUtils.isEmpty(local)) {
-                items.add(smbItem("本机分享（" + SmbShareController.share(App.get()) + "）", true, local, "", ""));
+                boolean sharing = SmbShareController.isSharing(App.get());
+                items.add(smbItem("本机分享（" + SmbShareController.share(App.get())
+                        + (sharing ? "" : "，未启动") + "）", true, local, "", ""));
             }
             String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
             com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
@@ -661,6 +669,11 @@ public class WebPlayerApi implements Process {
         com.fongmi.android.tv.smb.SmbStreamBridge bridge = null;
         try {
             boolean local = isLocalShareHost(host);
+            if (local && "open".equals(act) || local && !share.isEmpty()) {
+                if (!SmbShareController.isSharing(App.get())) {
+                    return "{\"error\":\"本机 SMB 分享未启动：先在手机端点「SMB 服务」→ 分享\"}";
+                }
+            }
             String user = local ? SmbShareController.user(App.get()) : "";
             String password = local ? SmbShareController.password(App.get()) : "";
             String domain = "";

@@ -1010,7 +1010,7 @@
     }
 
     function playHls(url) {
-        var hls = new window.Hls({ enableWorker: true, maxBufferLength: 30 });
+        var hls = new window.Hls({ enableWorker: false, maxBufferLength: 30 });
         var retry = 0;
         hls.on(window.Hls.Events.ERROR, function (event, data) {
             if (!data || !data.fatal) return;
@@ -1039,9 +1039,16 @@
      */
     function playFlv(url, retried) {
         var live = retried ? true : !(state.lastProbe && state.lastProbe.live === false);
-        var player = window.flvjs.createPlayer({ type: 'flv', url: url, isLive: live }, {
-            enableWorker: true, autoCleanupSourceBuffer: true, stashInitialSize: live ? 384 : 128
-        });
+        var player;
+        try {
+            player = window.flvjs.createPlayer({ type: 'flv', url: url, isLive: live }, {
+                enableWorker: false, autoCleanupSourceBuffer: true, stashInitialSize: live ? 384 : 128
+            });
+        } catch (e) {
+            log('flv create failed', e && e.message);
+            failPlay('FLV 引擎初始化失败（' + (e && e.message) + '），可换线路或交给本机播放器。');
+            return;
+        }
         player.attachMediaElement(el.video);
         player.load();
         player.on(window.flvjs.Events.ERROR, function (type, detail) {
@@ -1061,7 +1068,7 @@
 
     function playMpegts(url) {
         var player = window.mpegts.createPlayer({ type: 'mpegts', url: url, isLive: true }, {
-            enableWorker: true, lazyLoad: false
+            enableWorker: false, lazyLoad: false
         });
         player.attachMediaElement(el.video);
         player.load();
@@ -1868,18 +1875,30 @@
 
     // 脚本在初始化前就抛出时，页面只会剩一个空壳、接口一条都不发，
     // 现场看起来就是「点啥都没反应、日志也没有」。这里把错误直接甩到屏幕上。
+    var fatalTimer = null;
     function showFatal(message) {
         try {
+            var text = String(message || '未知错误');
+            // 「Script error.」是跨域脚本被浏览器抹掉细节后的通用文案，没有任何定位价值，
+            // 只在控制台留痕，不往屏幕上甩红条。
+            if (/^Script error\.?$/i.test(text.trim())) return;
             var box = document.getElementById('bootError');
             if (!box) {
                 box = document.createElement('div');
                 box.id = 'bootError';
-                box.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99;padding:10px 12px;'
-                        + 'background:#7a1d1d;color:#fff;font-size:12px;line-height:1.5;white-space:pre-wrap;';
+                // 贴底显示：顶部导航和搜索框必须能点，错误不能再盖住它们。
+                box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:64px;z-index:99;'
+                        + 'max-height:28vh;overflow:auto;padding:10px 12px;border-radius:10px;'
+                        + 'background:rgba(122,29,29,.96);color:#fff;font-size:12px;line-height:1.5;'
+                        + 'white-space:pre-wrap;box-shadow:0 4px 16px rgba(0,0,0,.4);';
+                box.onclick = function () { box.hidden = true; };
                 document.body.appendChild(box);
             }
-            box.textContent = '页面脚本出错：' + message;
+            if (box.textContent === '页面脚本出错：' + text && !box.hidden) return;
+            box.textContent = '页面脚本出错（点此关闭）：' + text;
             box.hidden = false;
+            if (fatalTimer) clearTimeout(fatalTimer);
+            fatalTimer = setTimeout(function () { box.hidden = true; }, 10000);
         } catch (e) { }
     }
     window.addEventListener('error', function (event) {
