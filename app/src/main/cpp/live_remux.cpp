@@ -110,7 +110,7 @@ struct Remuxer {
     std::thread worker;
 };
 
-int writePacket(void* opaque, uint8_t* data, int size) {
+int writePacket(void* opaque, const uint8_t* data, int size) {
     Remuxer* self = static_cast<Remuxer*>(opaque);
     int written = 0;
     while (written < size) {
