@@ -192,10 +192,13 @@
 
     function loadConfig() {
         busy(true);
-        return api({ ac: 'config' }).then(function (data) {
+        var localSite = localStorage.getItem('webplayer.site') || '';
+        return Promise.all([api({ ac: 'config' }), api({ ac: 'mysite' }).catch(function () { return {}; })])
+                .then(function (res) {
+            var data = res[0], mine = res[1] || {};
             state.sites = (data.sites || []).filter(function (site) { return site && site.key; });
             if (!state.sites.length) throw new Error('当前没有可用的站点配置');
-            var saved = localStorage.getItem('webplayer.site');
+            var saved = localSite || mine.site || '';
             var site = state.sites.filter(function (item) { return item.key === saved; })[0] || state.sites[0];
             state.site = site.key;
             state.style = site.style || null;
@@ -505,7 +508,7 @@
         el.video.style.display = 'none';
         el.ctrl.hidden = true;
         el.osd.hidden = true;
-        showBanner(text, true);
+        showBanner(text);
     }
 
     function openPlayerFrom(view) {
@@ -579,7 +582,7 @@
             pushView({ view: 'live', live: 0, group: 0 });
             applyView();
         }).catch(function (e) {
-            showBanner(e.message || '直播加载失败', true);
+            showBanner(e.message || '直播加载失败');
         }).finally(function () { busy(false); });
     }
 
@@ -699,7 +702,7 @@
                 el.grid.appendChild(card);
             });
         }).catch(function (e) {
-            showBanner(e.message || '读取目录失败', true);
+            showBanner(e.message || '读取目录失败');
         }).finally(function () { busy(false); });
     }
 
@@ -762,7 +765,7 @@
                 el.grid.appendChild(card);
             });
         }).catch(function (e) {
-            showBanner(e.message || 'SMB 读取失败', true);
+            showBanner(e.message || 'SMB 读取失败');
         }).finally(function () { busy(false); });
     }
 
@@ -791,7 +794,7 @@
             pushView(view);
             applyView();
         }).catch(function (e) {
-            showBanner(e.message || 'SMB 打开失败', true);
+            showBanner(e.message || 'SMB 打开失败');
         }).finally(function () { busy(false); });
     }
 
@@ -833,7 +836,7 @@
         var headers = view.headers || {};
         var engine = pickEngine(view.target);
         var needProxy = Object.keys(headers).length > 0
-                || engine === 'hls' || engine === 'flv' || engine === 'mpegts' || engine === 'auto';
+                || engine === 'hls' || engine === 'mpegts' || engine === 'auto';
         return needProxy ? streamUrl(view.target, view.headers) : view.target;
     }
 
@@ -893,7 +896,11 @@
         if (view.drm && view.drm.key) log('cenc', String(view.drm.key).substring(0, 12) + '…');
         hideFallback();
         var engine = pickEngine(view.target);
-        log('engine', engine, view.target ? view.target.substring(0, 80) : '');
+        // 直播地址常常没有扩展名（rtp/ts、无后缀 flv），按探测到的容器纠正引擎。
+        var container = state.lastProbe && state.lastProbe.container;
+        if (engine === 'auto' && container === 'ts') engine = 'mpegts';
+        if (engine === 'auto' && container === 'flv') engine = 'flv';
+        log('engine', engine, container || '', view.target ? view.target.substring(0, 80) : '');
         if (engine === 'flv' && window.flvjs && window.flvjs.isSupported()) return playFlv(url);
         if (engine === 'mpegts' && window.mpegts && window.mpegts.isSupported()) return playMpegts(url);
         if ((engine === 'hls' || engine === 'auto') && window.Hls && window.Hls.isSupported()) return playHls(url);
@@ -1013,7 +1020,8 @@
 
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
     function failPlay(text) {
-        if (state.fallbackView && state.lastProbe && state.lastProbe.supported === false) showFallback(state.fallbackView, state.lastProbe);
+        // 浏览器放不出来就进兜底面板：面板上有「用本机播放器打开」「仍在网页里试」和自动交接勾选。
+        if (state.fallbackView) showFallback(state.fallbackView, { hint: text });
         else tip(text);
     }
 
@@ -1169,7 +1177,7 @@
     var hudTimer = null;
 
     function isControlTarget(node) {
-        return !!(node && node.closest && node.closest('button, input, select, .episodes, .player-head'));
+        return !!(node && node.closest && node.closest('button, input, select, .episodes, .player-head, .fallback'));
     }
 
     function showHud(text) {
@@ -1201,10 +1209,41 @@
         el.dim.style.opacity = String(Math.round((1 - state.brightness) * 100) / 100);
     }
 
+    var audioCtx = null;
+    var audioGain = null;
+    var audioFailed = false;
+
+    /** 软件增益：系统音量本身很低时，浏览器把 video.volume 开到 1 也还是小声，
+        只能把音频接到 WebAudio 的 GainNode 上再放大（>100% 部分）。失败就退回纯 video.volume。 */
+    function ensureAudioBoost() {
+        if (audioFailed) return false;
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) { audioFailed = true; return false; }
+        try {
+            if (!audioCtx) {
+                audioCtx = new Ctx();
+                var source = audioCtx.createMediaElementSource(el.video);
+                audioGain = audioCtx.createGain();
+                source.connect(audioGain);
+                audioGain.connect(audioCtx.destination);
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            return true;
+        } catch (e) {
+            audioFailed = true;
+            log('audio boost off', e && e.message);
+            return false;
+        }
+    }
+
     function applyVolume(value) {
-        state.volume = Math.max(0, Math.min(1, value));
-        try { el.video.volume = state.volume; } catch (e) { }
+        state.volume = Math.max(0, Math.min(3, value));
+        var base = Math.min(1, state.volume);
+        try { el.video.volume = base; } catch (e) { }
         el.video.muted = state.volume <= 0.001;
+        var boost = Math.max(1, state.volume);
+        if (boost > 1 && ensureAudioBoost() && audioGain) audioGain.gain.value = boost;
+        else if (audioGain) audioGain.gain.value = 1;
     }
 
     /** 手势落点分区：左 35% 亮度、右 35% 音量、中间切集。 */
@@ -1269,7 +1308,7 @@
                 showHud('亮度 ' + Math.round(state.brightness * 100) + '%');
             } else if (press.zone === 'volume') {
                 applyVolume(press.volume - dy / height * 1.2);
-                showHud('音量 ' + Math.round(state.volume * 100) + '%');
+                showHud('音量 ' + Math.round(state.volume * 100) + '%' + (state.volume > 1.001 ? '（软件增益）' : ''));
             } else if (el.episodes.children.length > 1 && !press.switched) {
                 if (Math.abs(dy) < 60) return;
                 press.switched = true;
@@ -1347,6 +1386,7 @@
     function closePlayer() {
         destroyEngine();
         hideFallback();
+        showBanner('');
         // 亮度和音量是"临时"的，退出播放器就恢复，不动系统设置
         applyBrightness(1);
         applyVolume(1);
@@ -1426,6 +1466,7 @@
     }
 
     function openSitePanel() {
+        showBanner('');
         el.sitePanel.hidden = false;
         el.siteFilter.value = '';
         renderSiteList('');
@@ -1444,6 +1485,7 @@
         state.site = key;
         state.style = siteOf(key).style || null;
         localStorage.setItem('webplayer.site', key);
+        api({ ac: 'site', site: key }).catch(function () { });
         updateSiteLabel();
         applyStyle();
         if (!changed) return;
@@ -1593,7 +1635,7 @@
     try { history.replaceState({ i: 0 }, ''); } catch (e) { }
 
     loadConfig().then(function () { return loadList(true); }).catch(function (e) {
-        showBanner(e.message || '连接手机端失败', true);
+        showBanner(e.message || '连接手机端失败');
         log('boot failed', e && e.message);
     });
 })();

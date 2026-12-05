@@ -11,6 +11,7 @@ import com.fongmi.android.tv.server.impl.Process;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Asset;
+import com.github.catvod.utils.Prefers;
 
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -185,6 +186,17 @@ public class WebPlayerApi implements Process {
     private Response api(IHTTPSession session) throws IOException {
         // 直播和本地文件不走站点网关，直接由手机端出数据。
         String ac = session.getParms().get("ac");
+        // 站点记忆：网页端选站后存到手机端，换链接/换浏览器打开也能恢复上次的站点。
+        if ("site".equals(ac)) {
+            String site = session.getParms().get("site");
+            if (!TextUtils.isEmpty(site)) Prefers.put("web_player_site", site);
+            return json("{\"ok\":true}");
+        }
+        if ("mysite".equals(ac)) {
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("site", Prefers.getString("web_player_site", ""));
+            return json(body.toString());
+        }
         if ("live".equals(ac)) return json(liveJson());
         if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
         if ("smb".equals(ac)) return json(smbJson(session.getParms()));
@@ -232,6 +244,19 @@ public class WebPlayerApi implements Process {
     private Response probe(IHTTPSession session) {
         String target = session.getParms().get("u");
         String headers = session.getParms().get("h");
+        // 本地文件：网页端传的是 /webplayer/file?path=...，直接读盘判容器/编码，
+        // 既不用带令牌回环请求自己（那样必 403，探测永远"未知"），也不会多一层网络。
+        if (!TextUtils.isEmpty(target) && target.startsWith("/webplayer/file")) {
+            String path = queryParamOf(target, "path");
+            if (TextUtils.isEmpty(path)) return json(probeJson("unknown", "unknown", true, false, ""));
+            String key = "file|" + path;
+            Object[] cached = PROBE_CACHE.get(key);
+            if (cached != null && System.currentTimeMillis() - (Long) cached[1] < PROBE_TTL) return json((String) cached[0]);
+            String body = probeLocalFile(path);
+            PROBE_CACHE.put(key, new Object[]{body, System.currentTimeMillis()});
+            if (PROBE_CACHE.size() > 200) PROBE_CACHE.clear();
+            return json(body);
+        }
         if (!isHttp(target)) return json(probeJson("unknown", "unknown", true, true, ""));
         String key = target + "|" + (headers == null ? "" : headers);
         Object[] cached = PROBE_CACHE.get(key);
@@ -240,6 +265,52 @@ public class WebPlayerApi implements Process {
         PROBE_CACHE.put(key, new Object[]{body, System.currentTimeMillis()});
         if (PROBE_CACHE.size() > 200) PROBE_CACHE.clear();
         return json(body);
+    }
+
+    private String probeLocalFile(String path) {
+        try {
+            java.io.File root = android.os.Environment.getExternalStorageDirectory();
+            java.io.File file = new java.io.File(path);
+            String rootPath = root.getCanonicalPath();
+            String canonical = file.getCanonicalPath();
+            if (!canonical.equals(rootPath) && !canonical.startsWith(rootPath + java.io.File.separator)) {
+                return probeJson("unknown", "unknown", true, false, "");
+            }
+            if (!file.isFile()) return probeJson("unknown", "unknown", true, false, "");
+            byte[] buffer = new byte[262144];
+            int read = 0;
+            try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+                while (read < buffer.length) {
+                    int n = input.read(buffer, read, buffer.length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+            }
+            String[] result = classify(buffer, read);
+            boolean supported = !"mkv".equals(result[0]) && !"hevc".equals(result[1]);
+            String hint = !supported
+                    ? ("mkv".equals(result[0]) ? "这条是 MKV 容器，浏览器一般无法解码" : "这条是 HEVC(H.265) 编码，多数浏览器无法解码")
+                    : "";
+            SpiderDebug.log(TAG, "probe local %s container=%s codec=%s", file.getName(), result[0], result[1]);
+            return probeJson(result[0], result[1], supported, false, hint);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "probe local failed: %s", e.getMessage());
+            return probeJson("unknown", "unknown", true, false, "");
+        }
+    }
+
+    /** 从相对地址里取查询参数（本地文件探测只要 path）。 */
+    private String queryParamOf(String url, String name) {
+        try {
+            int cut = url.indexOf('?');
+            if (cut < 0) return "";
+            for (String pair : url.substring(cut + 1).split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                if (name.equals(pair.substring(0, eq))) return java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+            }
+        } catch (Throwable ignored) { }
+        return "";
     }
 
     private String probeOf(String target, String headers) {
@@ -314,6 +385,8 @@ public class WebPlayerApi implements Process {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonArray lives = new com.google.gson.JsonArray();
+            // 直播配置是懒加载的：网页端可能比 App 的直播页更早请求，这里先确保加载完成。
+            com.fongmi.android.tv.api.config.LiveConfig.get().ensureLoaded();
             for (com.fongmi.android.tv.bean.Live live : com.fongmi.android.tv.api.config.LiveConfig.get().getLives()) {
                 if (live == null || TextUtils.isEmpty(live.getName())) continue;
                 com.google.gson.JsonObject item = new com.google.gson.JsonObject();
@@ -326,6 +399,8 @@ public class WebPlayerApi implements Process {
                         if (channel == null) continue;
                         java.util.List<String> urls = channel.getUrls();
                         if (urls.isEmpty() || TextUtils.isEmpty(urls.get(0))) continue;
+                        // webview:// 这类是 App 内嵌网页频道，浏览器端拿不到可直接播放的地址。
+                        if (urls.get(0).startsWith("webview://") || urls.get(0).startsWith("file://")) continue;
                         com.google.gson.JsonObject c = new com.google.gson.JsonObject();
                         c.addProperty("name", channel.getName());
                         c.addProperty("url", urls.get(0));
@@ -467,7 +542,9 @@ public class WebPlayerApi implements Process {
         String lower = (name == null ? "" : name).toLowerCase(Locale.US);
         return lower.endsWith(".mp4") || lower.endsWith(".m4v") || lower.endsWith(".webm")
                 || lower.endsWith(".ts") || lower.endsWith(".flv") || lower.endsWith(".m3u8")
-                || lower.endsWith(".mkv") || lower.endsWith(".mov");
+                || lower.endsWith(".mkv") || lower.endsWith(".mov")
+                || lower.endsWith(".avi") || lower.endsWith(".wmv") || lower.endsWith(".mpg")
+                || lower.endsWith(".mpeg") || lower.endsWith(".m2ts");
     }
 
     /** 本地文件流：支持 Range，浏览器拖动和 hls/吊播都靠它。 */

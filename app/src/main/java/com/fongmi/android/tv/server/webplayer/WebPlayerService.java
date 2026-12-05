@@ -31,21 +31,31 @@ public class WebPlayerService extends Service {
     private static final String CHANNEL = "web_player";
     private static final int NOTIFY_ID = 0x5B12;
 
+    /** 进程内真实状态：服务在跑才为 true。进程被杀后静态标记随进程消失，不会残留"已开启"。 */
+    private static volatile boolean running;
+
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
+    public static boolean isRunning() {
+        return running;
+    }
+
     public static void start(Context context) {
         try {
+            running = true;
             Intent intent = new Intent(context, WebPlayerService.class);
             if (Build.VERSION.SDK_INT >= 26) ContextCompat.startForegroundService(context, intent);
             else context.startService(intent);
         } catch (Throwable e) {
+            running = false;
             com.github.catvod.crawler.SpiderDebug.log("webplayer", "service start failed: %s", e.getMessage());
         }
     }
 
     public static void stop(Context context) {
         try {
+            running = false;
             context.stopService(new Intent(context, WebPlayerService.class));
         } catch (Throwable e) {
             com.github.catvod.crawler.SpiderDebug.log("webplayer", "service stop failed: %s", e.getMessage());
@@ -55,6 +65,7 @@ public class WebPlayerService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (com.fongmi.android.tv.utils.AppExitGuard.pending()) {
+            running = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -64,11 +75,13 @@ public class WebPlayerService extends Service {
             acquireLocks();
         } catch (Throwable e) {
             com.github.catvod.crawler.SpiderDebug.log("webplayer", "foreground failed: %s", e.getMessage());
+            running = false;
             stopSelf();
             return START_NOT_STICKY;
         }
         // 用户已经在弹窗里关掉了服务：别留一条僵尸通知。
         if (!WebPlayerState.isEnabled()) {
+            running = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -77,6 +90,7 @@ public class WebPlayerService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         releaseLocks();
         super.onDestroy();
     }

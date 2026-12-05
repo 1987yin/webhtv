@@ -118,8 +118,13 @@ public final class WebPlayerDialog {
             return row;
         }
 
+        /** 开关显示以「服务真的在跑」为准：进程被杀后偏好里还留着 true，不能据此显示"已开启"。 */
+        private boolean isOn() {
+            return WebPlayerState.isEnabled() && WebPlayerService.isRunning();
+        }
+
         private void refresh() {
-            boolean enabled = WebPlayerState.isEnabled();
+            boolean enabled = isOn();
             String url = WebPlayerState.link();
             status.setText(enabled ? R.string.web_player_on : R.string.web_player_off);
             toggle.setText(enabled ? R.string.web_player_disable : R.string.web_player_enable);
@@ -134,7 +139,7 @@ public final class WebPlayerDialog {
 
         private void toggleService() {
             try {
-                if (WebPlayerState.isEnabled()) {
+                if (isOn()) {
                     WebPlayerState.setEnabled(false);
                     WebPlayerService.stop(activity);
                 } else {
