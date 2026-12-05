@@ -208,6 +208,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <receiver
+            android:name=".share.SmbShareStopReceiver"
+            android:exported="false" />
+
         <service
             android:name=".server.webplayer.WebPlayerService"
             android:exported="false"
