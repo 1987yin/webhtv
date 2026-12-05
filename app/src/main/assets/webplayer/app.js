@@ -11,7 +11,8 @@
         engine: null, group: null, index: 0, item: null, osdMode: 'auto', titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
-        panelMode: 'site'
+        panelMode: 'site',
+        rotateMode: 'auto', rotateDeg: 0
     };
 
     var el = {
@@ -1611,8 +1612,25 @@
         } else {
             // 退出全屏回到自动模式，下次全屏重新按画面比例判断。
             state.rotateMode = 'auto';
+            state.rotateDeg = 0;
+            applyCssRotate(0);
             unlockOrientation();
         }
+    }
+
+    /** 电脑上没有 orientation.lock，用 CSS 把画面转 90°，等比缩到屏幕内。 */
+    function applyCssRotate(deg) {
+        var v = el.video;
+        if (!deg) {
+            v.style.transform = '';
+            v.style.transformOrigin = '';
+            return;
+        }
+        var sw = window.innerWidth || 1;
+        var sh = window.innerHeight || 1;
+        var scale = Math.min(sw, sh) / Math.max(sw, sh);
+        v.style.transformOrigin = 'center center';
+        v.style.transform = 'rotate(90deg) scale(' + scale.toFixed(4) + ')';
     }
 
     /** 手动旋转：全屏时在横/竖之间切换，次数不限；再按全屏时回到自动。 */
@@ -1627,7 +1645,15 @@
                 : state.rotateMode;
         var next = current === 'landscape' ? 'portrait' : 'landscape';
         state.rotateMode = next;
-        lockOrientation(next, false);
+        if (isMobileDevice()) {
+            applyCssRotate(0);
+            lockOrientation(next, false);
+        } else {
+            // 电脑端窗口不能锁方向，直接转画面；转回去时复位。
+            var deg = state.rotateDeg ? 0 : 90;
+            state.rotateDeg = deg;
+            applyCssRotate(deg);
+        }
         showHud(next === 'landscape' ? '横屏' : '竖屏');
     }
 
@@ -2090,8 +2116,6 @@
     };
     el.sitePanel.onclick = function (event) { event.stopPropagation(); };
     el.btnRotate.onclick = rotateManually;
-    // 电脑端不提供旋转，避免误点后画面被无意义地锁方向。
-    if (!isMobileDevice()) el.btnRotate.hidden = true;
     el.sourceBtn.onclick = showRepos;
     el.repoBtn.onclick = showRepos;
     el.siteFilter.oninput = function () {
