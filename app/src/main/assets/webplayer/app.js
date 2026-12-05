@@ -1325,6 +1325,8 @@
     el.stage.addEventListener('pointermove', movePress);
     el.stage.addEventListener('pointerup', endPress);
     el.stage.addEventListener('pointercancel', endPress);
+    /* 电脑上用鼠标左键拖动同样是 pointer 事件；顺手挡掉 <video> 的原生拖拽，避免拖出半张画面 */
+    el.stage.addEventListener('dragstart', function (event) { event.preventDefault(); });
     el.stage.addEventListener('contextmenu', function (event) {
         if (!isControlTarget(event.target)) event.preventDefault();
     });

@@ -308,6 +308,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         else if (item.getItemId() == R.id.download_config) downloadConfig();
         else if (item.getItemId() == R.id.enhance && homeActivity() != null) homeActivity().openEnhanceFromVod();
         else if (item.getItemId() == R.id.web_player) WebPlayerDialog.show(requireActivity());
+        else if (item.getItemId() == R.id.smb_service) com.fongmi.android.tv.ui.activity.SmbBrowserActivity.startShare(requireActivity());
         else if (item.getItemId() == R.id.download_manager) DownloadManagerActivity.start(requireActivity());
         else if (item.getItemId() == R.id.web_home_fullscreen) onWebHomeFullscreen();
         else return false;

@@ -244,7 +244,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
     -webkit-user-select: none;
     -webkit-touch-callout: none;
 }
-.stage video { touch-action: none; }
+.stage video { touch-action: none; -webkit-user-drag: none; }
 .stage video { width: 100%; height: 100%; background: #000; object-fit: contain; outline: none; }
 
 /* 亮度手势：只在本机播放里叠加一层黑色遮罩，不改系统设置，关掉播放器即恢复 */

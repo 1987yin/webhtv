@@ -20,6 +20,7 @@
     <string name="menu_push_play">Push playback</string>
     <string name="menu_download_config">Download Config</string>
     <string name="menu_web_player">Web Player</string>
+    <string name="menu_smb_service">SMB Service</string>
     <string name="web_player_title">Web Player Service</string>
     <string name="web_player_desc">Open this link in a browser on the same LAN. The token is required and stays in the link.</string>
     <string name="web_player_copy">Copy link</string>

@@ -98,6 +98,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private static final int REQUEST_INSTALL_APK_PERMISSION = 7302;
     private static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final String PREF_HIDDEN_PASSWORD = "hidden_password";
+    private static final String EXTRA_OPEN_SHARE = "open_share";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<String> hosts = new ArrayList<>();
@@ -151,6 +152,13 @@ public class SmbBrowserActivity extends AppCompatActivity {
         activity.startActivity(new android.content.Intent(activity, SmbBrowserActivity.class));
     }
 
+    /** 首页折叠菜单「SMB 服务」：直接进来弹分享本机设置，不受个性设置里的底栏开关影响。 */
+    public static void startShare(Activity activity) {
+        android.content.Intent intent = new android.content.Intent(activity, SmbBrowserActivity.class);
+        intent.putExtra(EXTRA_OPEN_SHARE, true);
+        activity.startActivity(intent);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -162,6 +170,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 handleBack();
             }
         });
+        if (getIntent().getBooleanExtra(EXTRA_OPEN_SHARE, false)) root.post(this::showShareSettings);
         scanNetwork();
     }
 
