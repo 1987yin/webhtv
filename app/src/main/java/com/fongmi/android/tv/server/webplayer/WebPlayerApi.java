@@ -92,7 +92,9 @@ public class WebPlayerApi implements Process {
             if (CENC.equals(url)) return cenc(session);
             if (PROBE.equals(url)) return probe(session);
             if (HANDOFF.equals(url)) return handoff(session);
-            if (FILE.equals(url)) return file(session);
+            // /webplayer/file/<文件名>?path=... 也接受：播放器常按 URL 后缀判类型，
+            // 带 .mp4 这类后缀才不会把视频当成音乐或直接拒绝。
+            if (FILE.equals(url) || url.startsWith(FILE + "/")) return file(session);
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {

@@ -740,7 +740,10 @@
 
     /** 本地文件走 /webplayer/file（手机端 Range 透传），浏览器直接读。 */
     function playLocal(item) {
-        var target = withToken('/webplayer/file?path=' + encodeURIComponent(item.path));
+        // 路径里带文件名后缀：本机播放器很多按 URL 后缀判类型，
+        // /webplayer/file?path=... 这种没有后缀的会被当成音乐。
+        var target = withToken('/webplayer/file/' + encodeURIComponent(item.name || 'file.mp4')
+                + '?path=' + encodeURIComponent(item.path));
         var view = {
             view: 'play', item: null, index: 0,
             group: { flag: '', episodes: [{ name: item.name, url: target }] },
