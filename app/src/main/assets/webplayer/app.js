@@ -1067,7 +1067,7 @@
                 ? '（' + info.container + (info.codec && info.codec !== 'unknown' ? ' / ' + info.codec : '') + '）'
                 : '';
         el.fallbackText.textContent = ((info && info.hint) || '浏览器可能无法解码这条线路') + detail;
-        var real = view && view.target ? view.target : '';
+        var real = view && view.target ? absoluteTarget(view) : '';
         el.fallbackUrl.hidden = !real;
         el.fallbackUrl.textContent = real;
         el.fbCopy.hidden = !real;
@@ -1091,6 +1091,13 @@
             var clean = String(url || '').replace(/^https?:\/\//, '').split('?')[0].split('#')[0];
             return clean.length > 72 ? clean.substring(0, 72) + '…' : clean;
         } catch (e) { return ''; }
+    }
+
+    /** 站内相对地址（本地文件）要补成浏览器能访问的绝对地址，否则复制出去外部播放器打不开。 */
+    function absoluteTarget(view) {
+        var target = (view && view.target) || '';
+        if (target.charAt(0) === '/') return location.origin + target;
+        return target;
     }
 
     function canDirect(view) {
@@ -1122,8 +1129,9 @@
         // 本来就能直连的源，不要再包一层 playlist.m3u 交给播放器：
         // 直接把裸地址复制出来，粘贴到本机播放器成功率最高，也少一层解析。
         if (canDirect(view)) {
-            log('handoff direct copy', view.target ? view.target.substring(0, 80) : '');
-            copyText(view.target, '直链已复制，粘贴到本机播放器即可');
+            var raw = absoluteTarget(view);
+            log('handoff direct copy', raw.substring(0, 80));
+            copyText(raw, '直链已复制，粘贴到本机播放器即可');
             return;
         }
         var params = { u: view.target, t: view.title || '' };
