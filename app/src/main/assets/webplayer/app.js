@@ -1022,8 +1022,9 @@
     /** 引擎报错时：如果探测已判定浏览器解不了，就直接落到兜底面板，而不是只丢一句提示。 */
     function failPlay(text) {
         var view = state.fallbackView;
-        // 走代理的线路失败时，先用原始直链再试一次（有些源本来就允许跨域/不需要头，
-        // 代理反而多一层）；直链也放不出来，才进兜底面板交给本机播放器。
+        // 只要当前播的是代理地址，失败就退原始直链再试，不按"有没有请求头/头多不多"预判：
+        // 带头的源也照样试一次，能不能播交给播放器结果决定。
+        // 唯一例外是 CENC：原始地址是密文，直链必然解不开，重试没有意义。
         var proxied = view && !(view.drm && view.drm.key) && sourceUrl(view) !== view.target;
         if (proxied && !state.directTried) {
             state.directTried = true;
