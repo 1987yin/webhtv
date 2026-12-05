@@ -163,7 +163,13 @@
         var query = qs(params);
         var url = withToken(path + (query ? '?' + query : ''));
         log('api', query);
-        return fetch(url, { credentials: 'same-origin' }).then(function (res) {
+        // 请求必须能失败：没有超时的时候，手机端一旦卡住，页面就是一个永远的转圈和「点啥都没反应」。
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, 12000) : null;
+        var init = { credentials: 'same-origin' };
+        if (controller) init.signal = controller.signal;
+        return fetch(url, init).then(function (res) {
+            if (timer) clearTimeout(timer);
             if (res.status === 401) throw new Error('令牌无效，请在手机端重新复制链接');
             return res.text().then(function (text) {
                 var data;
@@ -171,6 +177,10 @@
                 if (data && data.error) throw new Error(data.error);
                 return data;
             });
+        }).catch(function (e) {
+            if (timer) clearTimeout(timer);
+            if (e && e.name === 'AbortError') throw new Error('手机端 12 秒没有响应（服务可能没运行）');
+            throw e;
         });
     }
 
