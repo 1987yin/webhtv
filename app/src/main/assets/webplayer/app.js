@@ -1092,7 +1092,7 @@
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
         el.fbOpen.textContent = canDirect(view) ? '复制并打开直链' : '用本机播放器打开';
-        el.fbM3u.hidden = noHandoff || !view;
+        if (el.fbM3u) el.fbM3u.hidden = noHandoff || !view;
         // 只有本来没走原生解码的线路才给这个按钮，方便对比"引擎失败 vs 浏览器真不支持"。
         el.fbNative.hidden = !view || pickEngine(view.target) === 'native';
         el.fallbackUrl.dataset.url = real;
@@ -1122,6 +1122,11 @@
 
     function canDirect(view) {
         return !!view && !(view.drm && view.drm.key) && Object.keys(view.headers || {}).length === 0;
+    }
+
+    /** 元素缺失时跳过绑定，避免一行 null.onclick 把整个初始化打断。 */
+    function bind(node, fn) {
+        if (node) node.onclick = fn;
     }
 
     function copyText(text, okText) {
@@ -1577,13 +1582,13 @@
     });
 
     el.fbOpen.onclick = function () { handoff(state.fallbackView, false); };
-    el.fbM3u.onclick = function () { handoff(state.fallbackView, true); };
-    el.btnLink.onclick = function () { showLinkBox(); };
-    el.linkClose.onclick = function () { el.linkBox.hidden = true; };
-    el.linkCopy.onclick = function () {
-        var text = el.linkUrl.textContent || '';
+    bind(el.fbM3u, function () { handoff(state.fallbackView, true); });
+    bind(el.btnLink, showLinkBox);
+    bind(el.linkClose, function () { if (el.linkBox) el.linkBox.hidden = true; });
+    bind(el.linkCopy, function () {
+        var text = (el.linkUrl && el.linkUrl.textContent) || '';
         if (text) copyText(text, '已复制播放地址');
-    };
+    });
     el.fbCopy.onclick = function () {
         var text = (el.fallbackUrl.dataset.url || '').trim();
         if (text) copyText(text, '已复制线路地址');
@@ -1851,7 +1856,31 @@
         loadList(false);
     };
 
-    window.addEventListener('error', function (event) { log('window error', event.message); });
+    // 脚本在初始化前就抛出时，页面只会剩一个空壳、接口一条都不发，
+    // 现场看起来就是「点啥都没反应、日志也没有」。这里把错误直接甩到屏幕上。
+    function showFatal(message) {
+        try {
+            var box = document.getElementById('bootError');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'bootError';
+                box.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99;padding:10px 12px;'
+                        + 'background:#7a1d1d;color:#fff;font-size:12px;line-height:1.5;white-space:pre-wrap;';
+                document.body.appendChild(box);
+            }
+            box.textContent = '页面脚本出错：' + message;
+            box.hidden = false;
+        } catch (e) { }
+    }
+    window.addEventListener('error', function (event) {
+        log('window error', event.message);
+        showFatal((event.message || 'unknown') + (event.filename ? ' @' + event.filename + ':' + event.lineno : ''));
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+        var reason = event.reason;
+        log('unhandled rejection', reason && reason.message);
+        showFatal((reason && (reason.stack || reason.message)) || String(reason));
+    });
     window.addEventListener('unhandledrejection', function (event) {
         log('unhandled rejection', event.reason && event.reason.message);
     });
@@ -1861,8 +1890,12 @@
     updatePlayButton();
     try { history.replaceState({ i: 0 }, ''); } catch (e) { }
 
-    loadConfig().then(function () { return loadList(true); }).catch(function (e) {
-        showBanner(e.message || '连接手机端失败');
-        log('boot failed', e && e.message);
-    });
+    try {
+        loadConfig().then(function () { return loadList(true); }).catch(function (e) {
+            showBanner(e.message || '连接手机端失败');
+            log('boot failed', e && e.message);
+        });
+    } catch (e) {
+        showFatal((e && (e.stack || e.message)) || String(e));
+    }
 })();
