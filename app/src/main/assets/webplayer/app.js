@@ -1558,7 +1558,13 @@
      * 全屏时按画面宽高比申请屏幕方向：横画面锁横屏，竖画面锁竖屏。
      * 浏览器只在全屏下允许 lock，失败就退回系统自动旋转，不打断播放。
      */
+    function isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    }
+
     function lockOrientationToVideo() {
+        // 电脑上的浏览器窗口不能也不该被锁方向，只在手机/平板上申请。
+        if (!isMobileDevice()) return;
         var orientation = window.screen && window.screen.orientation;
         if (!orientation || typeof orientation.lock !== 'function') return;
         var want = videoIsLandscape() ? 'landscape' : 'portrait';
