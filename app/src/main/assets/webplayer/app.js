@@ -268,8 +268,13 @@
 
     /* ---------------- 列表 ---------------- */
 
-    function loadList(reset) {
+    function loadList(reset, toTop) {
         if (reset) state.page = 1;
+        // 翻页是换了一屏内容：必须回到顶部，否则第一眼看到的是上一页翻到底的位置。
+        if (toTop) {
+            try { window.scrollTo(0, 0); } catch (e) { }
+            el.grid.scrollTop = 0;
+        }
         busy(true);
         return api({ key: state.site, t: state.tid, pg: state.page }).then(function (data) {
             renderCats(data.class || []);
@@ -1915,13 +1920,13 @@
         state.page--;
         var view = topView();
         if (view && view.view === 'list') view.page = state.page;
-        loadList(false);
+        loadList(false, true);
     };
     el.nextPage.onclick = function () {
         state.page++;
         var view = topView();
         if (view && view.view === 'list') view.page = state.page;
-        loadList(false);
+        loadList(false, true);
     };
 
     // 脚本在初始化前就抛出时，页面只会剩一个空壳、接口一条都不发，
