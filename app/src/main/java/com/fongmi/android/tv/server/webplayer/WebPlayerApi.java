@@ -667,11 +667,6 @@ public class WebPlayerApi implements Process {
         com.fongmi.android.tv.smb.SmbStreamBridge bridge = null;
         try {
             boolean local = isLocalShareHost(host);
-            if (local && "open".equals(act) || local && !share.isEmpty()) {
-                if (!SmbShareController.isSharing(App.get())) {
-                    return "{\"error\":\"本机 SMB 分享未启动：先在手机端点「SMB 服务」→ 分享\"}";
-                }
-            }
             String user = local ? SmbShareController.user(App.get()) : "";
             String password = local ? SmbShareController.password(App.get()) : "";
             String domain = "";
