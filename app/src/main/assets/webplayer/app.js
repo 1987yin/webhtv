@@ -488,14 +488,63 @@
         return groups;
     }
 
+    /**
+     * 站源返回的 url 不一定是纯字符串：XBPQ 这类站源会直接吐
+     * {"parse":0,"url":["1080","http://...m3u8","720","http://...m3u8"],"header":"{...}"}
+     * 这种「画质名 + 地址」成对的数组，甚至整个对象被序列化成一个字符串。
+     * 这里统一摊平成一条可直接播放的 http 地址，取第一档（通常最高画质）。
+     */
+    function pickTarget(raw, depth) {
+        if ((depth || 0) > 4 || raw === null || raw === undefined) return '';
+        if (typeof raw === 'string') {
+            var text = raw.trim();
+            if (!text) return '';
+            if (text.charAt(0) === '{' || text.charAt(0) === '[') {
+                try { return pickTarget(JSON.parse(text), (depth || 0) + 1); } catch (e) { }
+            }
+            if (/^https?:\/\//i.test(text) || text.charAt(0) === '/') return text;
+            return '';
+        }
+        if (Array.isArray(raw)) {
+            for (var i = 0; i < raw.length; i++) {
+                var one = pickTarget(raw[i], (depth || 0) + 1);
+                if (one && /^https?:\/\//i.test(one)) return one;
+            }
+            return '';
+        }
+        if (typeof raw === 'object') {
+            return pickTarget(raw.url !== undefined ? raw.url : (raw.urls || raw.playUrl || raw.play_url || ''), (depth || 0) + 1);
+        }
+        return '';
+    }
+
+    /** header 可能是对象，也可能是 JSON 字符串。 */
+    function pickHeaders(raw) {
+        if (!raw) return {};
+        if (typeof raw === 'string') {
+            try { return pickHeaders(JSON.parse(raw)); } catch (e) { return {}; }
+        }
+        if (typeof raw === 'object' && !Array.isArray(raw)) {
+            var out = {};
+            Object.keys(raw).forEach(function (key) {
+                var value = raw[key];
+                if (typeof value === 'string' || typeof value === 'number') out[key] = String(value);
+            });
+            return out;
+        }
+        return {};
+    }
+
     /* ---------------- 播放：解析地址 ---------------- */
 
     function play(item, group, index) {
         var ep = group.episodes[index];
         busy(true);
         api({ key: item.__site || state.site, flag: group.flag, id: ep.url }).then(function (data) {
-            var target = data.url || (Array.isArray(data.urls) && data.urls[0]) || '';
-            if (!target) throw new Error('站源没有返回播放地址');
+            hideFallback();
+            hideBanner();
+            var target = pickTarget(data.url !== undefined ? data.url : data.urls);
+            if (!target) throw new Error('站源返回的播放地址无法识别（可能是本地文件或 SMB，网页端不支持）');
             if (!/^http/i.test(target)) {
                 tip('这条是本地文件或 SMB 线路，网页端暂不支持，请在手机端播放。');
                 return;
@@ -506,7 +555,7 @@
             }
             if (Number(data.parse) === 1 && !looksLikeMedia(target)) {
                 var sniffView = { view: 'play', item: item, group: group, index: index, ep: ep,
-                    target: target, headers: data.header || {}, drm: data.drm || null, title: ep.name || '' };
+                    target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || '' };
                 state.fallbackView = sniffView;
                 showFallback(sniffView, {
                     hint: '该线路需要站点解析（嗅探），网页端只能取到站源给的原始地址；下面是实际地址，可复制到支持嗅探的播放器。',
@@ -516,7 +565,7 @@
             }
             var view = {
                 view: 'play', item: item, group: group, index: index, ep: ep,
-                target: target, headers: data.header || {}, drm: data.drm || null, title: ep.name || ''
+                target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || ''
             };
             pushView(view);
             openPlayerFrom(view);
@@ -578,8 +627,10 @@
         if (index < 0 || index >= group.episodes.length) return;
         busy(true);
         api({ key: item.__site || state.site, flag: group.flag, id: group.episodes[index].url }).then(function (data) {
-            var target = data.url || (Array.isArray(data.urls) && data.urls[0]) || '';
-            if (!target) throw new Error('站源没有返回播放地址');
+            hideFallback();
+            hideBanner();
+            var target = pickTarget(data.url !== undefined ? data.url : data.urls);
+            if (!target) throw new Error('站源返回的播放地址无法识别（可能是本地文件或 SMB，网页端不支持）');
             if (!/^http/i.test(target)) {
                 tip('这条是本地文件或 SMB 线路，网页端暂不支持，请在手机端播放。');
                 return;
@@ -587,7 +638,7 @@
             view.index = index;
             view.ep = group.episodes[index];
             view.target = target;
-            view.headers = data.header || {};
+            view.headers = pickHeaders(data.header || data.headers);
             view.drm = data.drm || null;
             view.title = view.ep.name || '';
             state.index = index;
