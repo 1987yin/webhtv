@@ -2,7 +2,11 @@ package com.fongmi.android.tv.server.webplayer;
 
 import android.text.TextUtils;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.server.Nano;
+import com.fongmi.android.tv.smb.SmbClient;
+import com.fongmi.android.tv.smb.SmbCredentialStore;
+import com.fongmi.android.tv.smb.SmbPlaybackProxy;
 import com.fongmi.android.tv.server.impl.Process;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
@@ -183,6 +187,7 @@ public class WebPlayerApi implements Process {
         String ac = session.getParms().get("ac");
         if ("live".equals(ac)) return json(liveJson());
         if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
+        if ("smb".equals(ac)) return json(smbJson(session.getParms()));
         int port = com.github.catvod.Proxy.getPort();
         if (port <= 0) {
             SpiderDebug.log(TAG, "api rejected: port not ready");
@@ -342,6 +347,78 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "live failed: %s", e.getMessage());
             return "{\"error\":\"直播配置不可用\"}";
         }
+    }
+
+    /**
+     * SMB：只列 App 里保存过的主机（SharedPreferences "smb_hosts" 的 saved），
+     * 凭据用 SmbCredentialStore 解出来，不在网页端落明文。
+     * step=open 时返回 SmbPlaybackProxy 的局域网直链（它自己有 Range 和短期 token）。
+     */
+    private String smbJson(Map<String, String> params) {
+        try {
+            String host = params.get("host") == null ? "" : params.get("host").trim();
+            String share = params.get("share") == null ? "" : params.get("share").trim();
+            String path = params.get("path") == null ? "" : params.get("path");
+            String act = params.get("act") == null ? "" : params.get("act");
+            if (host.isEmpty()) return smbHosts();
+            SmbCredentialStore.Stored credential = SmbCredentialStore.load(App.get(), host);
+            if ("open".equals(act)) {
+                if (share.isEmpty() || path.isEmpty()) return "{\"error\":\"缺少文件路径\"}";
+                String url = SmbPlaybackProxy.createUrl(host, share, path, credential.username, credential.password, credential.domain);
+                com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+                body.addProperty("url", SmbPlaybackProxy.externalUrl(url));
+                return body.toString();
+            }
+            com.google.gson.JsonArray items = new com.google.gson.JsonArray();
+            if (share.isEmpty()) {
+                for (String name : SmbClient.listShares(host, credential.username, credential.password, credential.domain)) {
+                    items.add(smbItem(name, true, host, name, ""));
+                }
+            } else {
+                for (SmbClient.Entry entry : SmbClient.listFiles(host, share, path, credential.username, credential.password, credential.domain)) {
+                    String child = path == null || path.isEmpty() ? entry.name : path + "\\" + entry.name;
+                    items.add(smbItem(entry.name, entry.directory, host, share, child));
+                }
+            }
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("host", host);
+            body.addProperty("share", share);
+            body.addProperty("path", path);
+            body.add("items", items);
+            return body.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "smb failed: %s", e.getMessage());
+            return "{\"error\":\"SMB 访问失败，请确认已在手机端登录并保存该主机\"}";
+        }
+    }
+
+    /** App 保存过的主机：saved 是 {host: 备注} 的 JSON。 */
+    private String smbHosts() {
+        com.google.gson.JsonArray items = new com.google.gson.JsonArray();
+        try {
+            String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
+            com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
+            for (String host : object.keySet()) {
+                String remark = object.get(host).isJsonPrimitive() ? object.get(host).getAsString() : "";
+                items.add(smbItem(remark.isEmpty() ? host : remark, true, host, "", ""));
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "smb hosts failed: %s", e.getMessage());
+        }
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.add("items", items);
+        return body.toString();
+    }
+
+    private com.google.gson.JsonObject smbItem(String name, boolean dir, String host, String share, String path) {
+        com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+        item.addProperty("name", name);
+        item.addProperty("dir", dir);
+        item.addProperty("host", host);
+        item.addProperty("share", share);
+        item.addProperty("path", path == null ? "" : path);
+        item.addProperty("playable", !dir && SmbClient.isVideo(name));
+        return item;
     }
 
     /**

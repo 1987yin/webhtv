@@ -12,6 +12,7 @@
         <button id="btnHome" class="ghost" title="回到首页">首页</button>
         <button id="btnLive" class="ghost" title="直播频道">直播</button>
         <button id="btnFile" class="ghost" title="手机本地视频">本地</button>
+        <button id="btnSmb" class="ghost" title="SMB 共享">SMB</button>
         <div id="sitePick" class="site-pick">
             <button id="siteBtn" class="ghost site-btn" title="切换站点（可输入拼音或汉字筛选）">
                 <span id="siteLabel">站点</span><span class="caret">▾</span>
@@ -47,6 +48,7 @@
         </div>
         <div id="stage" class="stage">
             <video id="video" playsinline webkit-playsinline preload="none"></video>
+            <div id="dim" class="dim"></div>
             <div id="osd" class="osd">
                 <div class="osd-left"><span id="osdRes" class="osd-res"></span></div>
                 <div class="osd-right">
@@ -61,14 +63,22 @@
                 </div>
                 <div class="ctrl-row">
                     <button id="btnPrev" class="ghost" type="button">上一集</button>
-                    <button id="btnBack10" class="ghost" type="button">−10s</button>
                     <button id="btnPlay" class="primary" type="button">播放</button>
-                    <button id="btnFwd10" class="ghost" type="button">+10s</button>
                     <button id="btnNext" class="ghost" type="button">下一集</button>
+                    <select id="speedSelect" class="speed-select" title="播放速度">
+                        <option value="0.5">0.5×</option>
+                        <option value="0.75">0.75×</option>
+                        <option value="1" selected>1×</option>
+                        <option value="1.25">1.25×</option>
+                        <option value="1.5">1.5×</option>
+                        <option value="2">2×</option>
+                        <option value="3">3×</option>
+                    </select>
                     <button id="btnFull" class="ghost" type="button">全屏</button>
                     <button id="btnOsd" class="ghost" type="button">屏显常驻</button>
                 </div>
             </div>
+            <div id="gestureHud" class="gesture-hud" hidden></div>
             <div id="playerTip" class="player-tip" hidden></div>
             <div id="fallback" class="fallback" hidden>
                 <p id="fallbackText" class="fallback-text"></p>

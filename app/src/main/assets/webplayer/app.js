@@ -14,6 +14,7 @@
     var el = {
         btnLive: document.getElementById('btnLive'),
         btnFile: document.getElementById('btnFile'),
+        btnSmb: document.getElementById('btnSmb'),
         sitePick: document.getElementById('sitePick'),
         siteBtn: document.getElementById('siteBtn'),
         siteLabel: document.getElementById('siteLabel'),
@@ -47,10 +48,11 @@
         osdProgress: document.getElementById('osdProgress'),
         osdRes: document.getElementById('osdRes'),
         btnPlay: document.getElementById('btnPlay'),
+        dim: document.getElementById('dim'),
+        gestureHud: document.getElementById('gestureHud'),
+        speedSelect: document.getElementById('speedSelect'),
         btnPrev: document.getElementById('btnPrev'),
         btnNext: document.getElementById('btnNext'),
-        btnBack10: document.getElementById('btnBack10'),
-        btnFwd10: document.getElementById('btnFwd10'),
         btnFull: document.getElementById('btnFull'),
         btnOsd: document.getElementById('btnOsd'),
         fallback: document.getElementById('fallback'),
@@ -103,6 +105,9 @@
         } else if (view.view === 'file') {
             closePlayer();
             renderFile(view);
+        } else if (view.view === 'smb') {
+            closePlayer();
+            renderSmb(view);
         }
     }
 
@@ -711,6 +716,85 @@
         applyView();
     }
 
+    /* ---------------- SMB（只用 App 保存过的主机） ---------------- */
+
+    function openSmb(host, share, path) {
+        pushView({ view: 'smb', host: host || '', share: share || '', path: path || '' });
+        applyView();
+    }
+
+    function renderSmb(view) {
+        el.detail.hidden = true;
+        el.grid.hidden = false;
+        el.pager.hidden = true;
+        el.cats.hidden = false;
+        busy(true);
+        api({ ac: 'smb', host: view.host || '', share: view.share || '', path: view.path || '' }).then(function (data) {
+            el.cats.innerHTML = '';
+            var up = document.createElement('button');
+            up.className = 'chip';
+            up.textContent = '‹ 上级';
+            up.disabled = !view.host;
+            up.onclick = function () { goSmbUp(view); };
+            el.cats.appendChild(up);
+            var crumb = document.createElement('span');
+            crumb.className = 'crumb';
+            crumb.textContent = ['SMB', view.host, view.share, view.path].filter(Boolean).join(' / ');
+            el.cats.appendChild(crumb);
+
+            el.grid.className = 'grid text-only';
+            el.grid.innerHTML = '';
+            var items = (data.items || []).filter(function (item) { return item.dir || item.playable; });
+            if (!items.length) {
+                el.grid.innerHTML = '<div class="empty">' + (view.host ? '这里没有内容' : 'App 里还没有保存过 SMB 主机') + '</div>';
+                return;
+            }
+            items.forEach(function (item) {
+                var card = document.createElement('div');
+                card.className = 'card text' + (item.dir ? ' folder' : '');
+                card.textContent = (item.dir ? '📁 ' : '▶ ') + item.name;
+                card.onclick = function () {
+                    if (!item.dir) { playSmb(item); return; }
+                    if (!view.host) openSmb(item.host, '', '');
+                    else if (!view.share) openSmb(view.host, item.share || item.name, '');
+                    else openSmb(view.host, view.share, item.path || '');
+                };
+                el.grid.appendChild(card);
+            });
+        }).catch(function (e) {
+            showBanner(e.message || 'SMB 读取失败', true);
+        }).finally(function () { busy(false); });
+    }
+
+    function goSmbUp(view) {
+        if (view.path) {
+            var cut = view.path.lastIndexOf('\\');
+            openSmb(view.host, view.share, cut > 0 ? view.path.substring(0, cut) : '');
+            return;
+        }
+        if (view.share) { openSmb(view.host, '', ''); return; }
+        openSmb('', '', '');
+    }
+
+    /** 播放地址由手机端的 SMB 代理生成（自带 Range 和短期 token），网页端只负责播。 */
+    function playSmb(item) {
+        busy(true);
+        api({ ac: 'smb', act: 'open', host: item.host || '', share: item.share || '', path: item.path || '' }).then(function (data) {
+            if (!data.url) throw new Error('SMB 没有返回播放地址');
+            var name = item.name || 'SMB';
+            var view = {
+                view: 'play', item: null, index: 0,
+                group: { flag: '', episodes: [{ name: name, url: data.url }] },
+                ep: { name: name, url: data.url },
+                target: data.url, headers: {}, drm: null, title: name
+            };
+            pushView(view);
+            applyView();
+        }).catch(function (e) {
+            showBanner(e.message || 'SMB 打开失败', true);
+        }).finally(function () { busy(false); });
+    }
+
     /* ---------------- 播放器内核 ---------------- */
 
     function destroyEngine() {
@@ -934,6 +1018,7 @@
     }
 
     function playVideo() {
+        try { el.video.playbackRate = state.speed || 1; } catch (e) { }
         var promise = el.video.play();
         if (promise && promise.catch) promise.catch(function () {
             // 自动播放被浏览器拦下：保持暂停态，用户点「播放」即可。
@@ -1023,13 +1108,25 @@
         showCtrl();
     });
 
+    /** 倍速：控制栏选择，长按临时提到 2 倍（低于设定值时不降速）。 */
+    function applySpeed(rate) {
+        state.speed = Number(rate) > 0 ? Number(rate) : 1;
+        if (!fastPlaying) {
+            try { el.video.playbackRate = state.speed; } catch (e) { }
+        }
+        el.speedSelect.value = String(state.speed);
+    }
+
+    el.speedSelect.onchange = function () {
+        applySpeed(el.speedSelect.value);
+        localStorage.setItem('webplayer.speed', String(state.speed));
+    };
+
     el.btnPlay.onclick = function () {
         if (el.video.paused) el.video.play().catch(function () { });
         else el.video.pause();
         showCtrl();
     };
-    el.btnBack10.onclick = function () { seekBy(-10); };
-    el.btnFwd10.onclick = function () { seekBy(10); };
     el.btnPrev.onclick = function () { switchEpisode(state.index - 1); };
     el.btnNext.onclick = function () { switchEpisode(state.index + 1); };
     el.btnFull.onclick = function () { toggleFullscreen(); };
@@ -1060,56 +1157,177 @@
         else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();
     }
 
-    /* ---- 手势：点击显隐控制栏、双击左右 ±10s、长按 2 倍速 ---- */
+    /* ---- 手势 ---- */
+    /* 单击显隐控制栏；长按 2 倍速；左右滑动快进/快退；
+       竖滑分三区：左三分之一亮度（临时遮罩）、右三分之一音量、中间上滑下一集/下滑上一集。 */
 
     var pressTimer = null;
     var fastPlaying = false;
+    var press = null;
     var lastTapAt = 0;
     var lastTapX = 0;
+    var hudTimer = null;
 
     function isControlTarget(node) {
-        return !!(node && node.closest && node.closest('button, input, .episodes, .player-head'));
+        return !!(node && node.closest && node.closest('button, input, select, .episodes, .player-head'));
     }
 
-    el.stage.addEventListener('pointerdown', function (event) {
-        if (!el.playerTip.hidden || isControlTarget(event.target)) return;
+    function showHud(text) {
+        if (!text) {
+            el.gestureHud.hidden = true;
+            return;
+        }
+        el.gestureHud.textContent = text;
+        el.gestureHud.hidden = false;
+        if (hudTimer) clearTimeout(hudTimer);
+    }
+
+    function hideHudSoon() {
+        if (hudTimer) clearTimeout(hudTimer);
+        hudTimer = setTimeout(function () { el.gestureHud.hidden = true; }, 600);
+    }
+
+    function fastRate() {
+        return Math.max(2, Number(state.speed) || 1);
+    }
+
+    function canSeek() {
+        var total = el.video.duration;
+        return isFinite(total) && total > 0;
+    }
+
+    function applyBrightness(value) {
+        state.brightness = Math.max(0.1, Math.min(1, value));
+        el.dim.style.opacity = String(Math.round((1 - state.brightness) * 100) / 100);
+    }
+
+    function applyVolume(value) {
+        state.volume = Math.max(0, Math.min(1, value));
+        try { el.video.volume = state.volume; } catch (e) { }
+        el.video.muted = state.volume <= 0.001;
+    }
+
+    /** 手势落点分区：左 35% 亮度、右 35% 音量、中间切集。 */
+    function zoneOf(x) {
+        var rect = el.stage.getBoundingClientRect();
+        var ratio = rect.width > 0 ? (x - rect.left) / rect.width : 0.5;
+        if (ratio < 0.35) return 'brightness';
+        if (ratio > 0.65) return 'volume';
+        return 'episode';
+    }
+
+    function beginPress(event) {
+        if (!el.playerTip.hidden || isControlTarget(event.target)) return false;
+        press = {
+            id: event.pointerId,
+            x: event.clientX, y: event.clientY,
+            mode: '', zone: '', switched: false,
+            seekTarget: el.video.currentTime || 0,
+            brightness: state.brightness, volume: state.volume
+        };
+        try { el.stage.setPointerCapture(event.pointerId); } catch (e) { }
         if (pressTimer) clearTimeout(pressTimer);
         pressTimer = setTimeout(function () {
+            if (!press) return;
             fastPlaying = true;
-            try { el.video.playbackRate = 2; } catch (e) { }
-            showBanner('2 倍速播放中（松手恢复）', true);
+            try { el.video.playbackRate = fastRate(); } catch (e) { }
+            showHud(fastRate() + ' 倍速播放中（松手恢复）');
         }, 500);
-    });
+        return true;
+    }
 
-    function endPress() {
-        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-        if (fastPlaying) {
-            fastPlaying = false;
-            try { el.video.playbackRate = 1; } catch (e) { }
-            showBanner('');
+    function movePress(event) {
+        if (!press || press.id !== event.pointerId) return;
+        var dx = event.clientX - press.x;
+        var dy = event.clientY - press.y;
+        if (fastPlaying) { press.mode = 'fast'; return; }
+        if (!press.mode) {
+            if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+            // 长按未到 500ms 就开始移动：按手势处理，取消长按计时
+            if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+            if (Math.abs(dx) > Math.abs(dy) * 1.3) press.mode = 'seek';
+            else if (Math.abs(dy) > Math.abs(dx) * 1.3) {
+                press.mode = 'vertical';
+                press.zone = zoneOf(press.x);
+            } else return;
+        }
+        if (press.mode === 'seek') {
+            if (!canSeek()) { showHud('直播流不支持快进快退'); return; }
+            var rect = el.stage.getBoundingClientRect();
+            var span = Math.max(90, rect.width);
+            var target = press.seekTarget + (dx / span) * 120; // 划满整屏约 ±2 分钟
+            target = Math.max(0, Math.min(el.video.duration - 0.2, target));
+            var diff = target - (press.seekTarget || 0);
+            showHud((diff >= 0 ? '快进 +' : '快退 ') + Math.round(Math.abs(diff)) + 's → ' + fmt(target));
+            press.seekTarget = target;
+            return;
+        }
+        if (press.mode === 'vertical') {
+            var height = Math.max(120, el.stage.getBoundingClientRect().height);
+            if (press.zone === 'brightness') {
+                applyBrightness(press.brightness - dy / height * 1.2);
+                showHud('亮度 ' + Math.round(state.brightness * 100) + '%');
+            } else if (press.zone === 'volume') {
+                applyVolume(press.volume - dy / height * 1.2);
+                showHud('音量 ' + Math.round(state.volume * 100) + '%');
+            } else if (el.episodes.children.length > 1 && !press.switched) {
+                if (Math.abs(dy) < 60) return;
+                press.switched = true;
+                if (dy < 0) {
+                    showHud('下一集');
+                    switchEpisode(state.index + 1);
+                } else {
+                    showHud('上一集');
+                    switchEpisode(state.index - 1);
+                }
+            }
         }
     }
 
-    el.stage.addEventListener('pointerup', function (event) {
-        if (!el.playerTip.hidden || isControlTarget(event.target)) return;
-        var wasFast = fastPlaying;
-        endPress();
-        if (wasFast) return;
+    function endPress(event) {
+        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+        if (!press || (event && press.id !== event.pointerId)) return;
+        var current = press;
+        press = null;
+        try { el.stage.releasePointerCapture(current.id); } catch (e) { }
+        if (fastPlaying) {
+            fastPlaying = false;
+            try { el.video.playbackRate = state.speed || 1; } catch (e) { }
+            hideHudSoon();
+            showBanner('');
+            return;
+        }
+        if (current.mode === 'seek') {
+            if (canSeek() && typeof current.seekTarget === 'number') {
+                el.video.currentTime = current.seekTarget;
+                updateOsdProgress();
+            }
+            hideHudSoon();
+            return;
+        }
+        if (current.mode === 'vertical') { hideHudSoon(); return; }
+        // 没形成手势：按点击处理（单击显隐、双击左右各 10 秒）
         var now = Date.now();
         var half = el.stage.clientWidth / 2;
-        if (now - lastTapAt < 300 && Math.abs(event.clientX - lastTapX) < 80) {
-            seekBy(event.clientX < half ? -10 : 10);
+        var x = event ? event.clientX : current.x;
+        if (now - lastTapAt < 300 && Math.abs(x - lastTapX) < 80) {
+            seekBy(x < half ? -10 : 10);
             lastTapAt = 0;
             return;
         }
         lastTapAt = now;
-        lastTapX = event.clientX;
+        lastTapX = x;
         if (el.ctrl.hidden) showCtrl(); else hideCtrl();
         updateOsdProgress();
-    });
+    }
 
+    el.stage.addEventListener('pointerdown', beginPress);
+    el.stage.addEventListener('pointermove', movePress);
+    el.stage.addEventListener('pointerup', endPress);
     el.stage.addEventListener('pointercancel', endPress);
-    el.stage.addEventListener('pointerleave', endPress);
+    el.stage.addEventListener('contextmenu', function (event) {
+        if (!isControlTarget(event.target)) event.preventDefault();
+    });
 
     el.fbOpen.onclick = function () { handoff(state.fallbackView); };
     el.fbRetry.onclick = function () {
@@ -1127,6 +1345,10 @@
     function closePlayer() {
         destroyEngine();
         hideFallback();
+        // 亮度和音量是"临时"的，退出播放器就恢复，不动系统设置
+        applyBrightness(1);
+        applyVolume(1);
+        el.gestureHud.hidden = true;
         el.player.hidden = true;
         if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     }
@@ -1250,8 +1472,14 @@
     };
     document.addEventListener('click', function () { if (!el.sitePanel.hidden) closeSitePanel(); });
 
+    state.speed = Number(localStorage.getItem('webplayer.speed')) || 1;
+    state.brightness = 1;
+    state.volume = 1;
+    try { el.speedSelect.value = String(state.speed); } catch (e) { }
+
     el.btnLive.onclick = function () { openLive(); };
     el.btnFile.onclick = function () { openFile(''); };
+    el.btnSmb.onclick = function () { openSmb('', '', ''); };
 
     el.searchForm.onsubmit = function (event) {
         event.preventDefault();
