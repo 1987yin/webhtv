@@ -54,10 +54,12 @@ public class WebPlayerApi implements Process {
     private static final String ASSETS = PATH + "/assets/";
     private static final String PROBE = PATH + "/probe";
     private static final String HANDOFF = PATH + "/playlist.m3u";
+    private static final String FILE = PATH + "/file";
     /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
     private static final long PROBE_TTL = 3 * 60 * 1000L;
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
+    private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
     private static final String MIME_M3U8 = "application/vnd.apple.mpegurl; charset=utf-8";
 
     @Override
@@ -85,6 +87,7 @@ public class WebPlayerApi implements Process {
             if (CENC.equals(url)) return cenc(session);
             if (PROBE.equals(url)) return probe(session);
             if (HANDOFF.equals(url)) return handoff(session);
+            if (FILE.equals(url)) return file(session);
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {
@@ -158,6 +161,12 @@ public class WebPlayerApi implements Process {
         if (lower.endsWith(".html")) return "text/html; charset=utf-8";
         if (lower.endsWith(".js")) return "application/javascript; charset=utf-8";
         if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+        if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
+        if (lower.endsWith(".webm")) return "video/webm";
+        if (lower.endsWith(".mkv")) return "video/x-matroska";
+        if (lower.endsWith(".mov")) return "video/quicktime";
+        if (lower.endsWith(".ts")) return "video/mp2t";
+        if (lower.endsWith(".flv")) return "video/x-flv";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         if (lower.endsWith(".png")) return "image/png";
         if (lower.endsWith(".ico")) return "image/x-icon";
@@ -170,6 +179,10 @@ public class WebPlayerApi implements Process {
      * 网关逻辑只有一份，网播这边不复制任何解析代码。
      */
     private Response api(IHTTPSession session) throws IOException {
+        // 直播和本地文件不走站点网关，直接由手机端出数据。
+        String ac = session.getParms().get("ac");
+        if ("live".equals(ac)) return json(liveJson());
+        if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
         int port = com.github.catvod.Proxy.getPort();
         if (port <= 0) {
             SpiderDebug.log(TAG, "api rejected: port not ready");
@@ -286,6 +299,143 @@ public class WebPlayerApi implements Process {
     private String probeJson(String container, String codec, boolean supported, boolean live, String hint) {
         return "{\"container\":\"" + container + "\",\"codec\":\"" + codec
                 + "\",\"supported\":" + supported + ",\"live\":" + live + ",\"hint\":\"" + hint + "\"}";
+    }
+
+    /**
+     * 直播列表：沿用 App 已加载的直播配置（LiveConfig），按「线路 → 分组 → 频道」出树。
+     * 频道只带首条线路地址和 ua/referer，前端据此决定是否走代理补头。
+     */
+    private Response liveJson() {
+        try {
+            com.google.gson.JsonObject root = new com.google.gson.JsonObject();
+            com.google.gson.JsonArray lives = new com.google.gson.JsonArray();
+            for (com.fongmi.android.tv.bean.Live live : com.fongmi.android.tv.api.config.LiveConfig.get().getLives()) {
+                if (live == null || TextUtils.isEmpty(live.getName())) continue;
+                com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+                item.addProperty("name", live.getName());
+                com.google.gson.JsonArray groups = new com.google.gson.JsonArray();
+                for (com.fongmi.android.tv.bean.Group group : live.getGroups()) {
+                    if (group == null) continue;
+                    com.google.gson.JsonArray channels = new com.google.gson.JsonArray();
+                    for (com.fongmi.android.tv.bean.Channel channel : group.getChannel()) {
+                        if (channel == null) continue;
+                        java.util.List<String> urls = channel.getUrls();
+                        if (urls.isEmpty() || TextUtils.isEmpty(urls.get(0))) continue;
+                        com.google.gson.JsonObject c = new com.google.gson.JsonObject();
+                        c.addProperty("name", channel.getName());
+                        c.addProperty("url", urls.get(0));
+                        if (!TextUtils.isEmpty(channel.getUa())) c.addProperty("ua", channel.getUa());
+                        if (!TextUtils.isEmpty(channel.getReferer())) c.addProperty("referer", channel.getReferer());
+                        channels.add(c);
+                    }
+                    com.google.gson.JsonObject g = new com.google.gson.JsonObject();
+                    g.addProperty("name", group.getName());
+                    g.add("channels", channels);
+                    groups.add(g);
+                }
+                item.add("groups", groups);
+                lives.add(item);
+            }
+            root.add("lives", lives);
+            return root.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "live failed: %s", e.getMessage());
+            return "{\"error\":\"直播配置不可用\"}";
+        }
+    }
+
+    /**
+     * 本地文件：只允许浏览外部存储根目录以内，防止越权读别的目录。
+     * 目录项带 dir / playable 标记，前端按后缀决定能否直接播。
+     */
+    private Response fileJson(String path) {
+        try {
+            java.io.File root = android.os.Environment.getExternalStorageDirectory();
+            java.io.File dir = TextUtils.isEmpty(path) ? root : new java.io.File(path);
+            String rootPath = root.getCanonicalPath();
+            String canonical = dir.getCanonicalPath();
+            if (!canonical.equals(rootPath) && !canonical.startsWith(rootPath + java.io.File.separator)) {
+                return "{\"error\":\"路径越界\"}";
+            }
+            if (!dir.isDirectory()) return "{\"error\":\"目录不存在\"}";
+            java.io.File[] files = dir.listFiles();
+            com.google.gson.JsonArray items = new com.google.gson.JsonArray();
+            if (files != null) {
+                java.util.Arrays.sort(files, (a, b) -> {
+                    if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                    return String.CASE_INSENSITIVE_ORDER.compare(a.getName(), b.getName());
+                });
+                for (java.io.File f : files) {
+                    com.google.gson.JsonObject item = new com.google.gson.JsonObject();
+                    item.addProperty("name", f.getName());
+                    item.addProperty("path", f.getAbsolutePath());
+                    item.addProperty("dir", f.isDirectory());
+                    item.addProperty("playable", !f.isDirectory() && playable(f.getName()));
+                    items.add(item);
+                }
+            }
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("path", canonical);
+            body.addProperty("parent", canonical.equals(rootPath) ? "" : dir.getParent());
+            body.add("items", items);
+            return body.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "file list failed: %s", e.getMessage());
+            return "{\"error\":\"读取目录失败\"}";
+        }
+    }
+
+    /** 网页端能直接放的本地文件：mp4/m4v/webm/ts/flv/m3u8；mkv 交给探测后的交接面板。 */
+    private boolean playable(String name) {
+        String lower = (name == null ? "" : name).toLowerCase(Locale.US);
+        return lower.endsWith(".mp4") || lower.endsWith(".m4v") || lower.endsWith(".webm")
+                || lower.endsWith(".ts") || lower.endsWith(".flv") || lower.endsWith(".m3u8")
+                || lower.endsWith(".mkv") || lower.endsWith(".mov");
+    }
+
+    /** 本地文件流：支持 Range，浏览器拖动和 hls/吊播都靠它。 */
+    private Response file(IHTTPSession session) {
+        String path = session.getParms().get("path");
+        if (TextUtils.isEmpty(path)) return Nano.error(Response.Status.BAD_REQUEST, "Missing path");
+        try {
+            java.io.File root = android.os.Environment.getExternalStorageDirectory();
+            java.io.File file = new java.io.File(path);
+            String rootPath = root.getCanonicalPath();
+            String canonical = file.getCanonicalPath();
+            if (!canonical.equals(rootPath) && !canonical.startsWith(rootPath + java.io.File.separator)) {
+                return Nano.error(Response.Status.FORBIDDEN, "Forbidden");
+            }
+            if (!file.isFile()) return Nano.error(Response.Status.NOT_FOUND, "Not found");
+            long total = file.length();
+            long start = 0;
+            long end = total - 1;
+            String range = session.getHeaders().get("range");
+            java.util.regex.Matcher matcher = RANGE.matcher(range == null ? "" : range);
+            boolean partial = matcher.find();
+            if (partial) {
+                start = Long.parseLong(matcher.group(1));
+                if (matcher.group(2) != null) end = Long.parseLong(matcher.group(2));
+                if (start < 0) start = 0;
+                if (end >= total) end = total - 1;
+                if (start > end) return Nano.error(Response.Status.BAD_REQUEST, "Invalid Range");
+            }
+            long length = end - start + 1;
+            java.io.FileInputStream input = new java.io.FileInputStream(file);
+            long skipped = 0;
+            while (skipped < start) {
+                long n = input.skip(start - skipped);
+                if (n <= 0) break;
+                skipped += n;
+            }
+            Response response = NanoHTTPD.newFixedLengthResponse(
+                    partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK, mimeOf(file.getName()), input, length);
+            response.addHeader("Accept-Ranges", "bytes");
+            if (partial) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + total);
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "file stream failed: %s", e.getMessage());
+            return Nano.error(Response.Status.INTERNAL_ERROR, "File failed");
+        }
     }
 
     /**

@@ -12,6 +12,8 @@
     };
 
     var el = {
+        btnLive: document.getElementById('btnLive'),
+        btnFile: document.getElementById('btnFile'),
         sitePick: document.getElementById('sitePick'),
         siteBtn: document.getElementById('siteBtn'),
         siteLabel: document.getElementById('siteLabel'),
@@ -95,6 +97,12 @@
             renderDetail(view.item);
         } else if (view.view === 'play') {
             openPlayerFrom(view);
+        } else if (view.view === 'live') {
+            closePlayer();
+            renderLive(view);
+        } else if (view.view === 'file') {
+            closePlayer();
+            renderFile(view);
         }
     }
 
@@ -553,6 +561,156 @@
         }).finally(function () { busy(false); });
     }
 
+    /* ---------------- 直播 ---------------- */
+
+    /** 直播列表来自手机端已加载的直播配置：线路 → 分组 → 频道。 */
+    function openLive() {
+        var top = topView();
+        if (top && top.view === 'live') { renderLive(top); return; }
+        busy(true);
+        api({ ac: 'live' }).then(function (data) {
+            state.lives = data.lives || [];
+            if (!state.lives.length) throw new Error('当前没有直播配置');
+            pushView({ view: 'live', live: 0, group: 0 });
+            applyView();
+        }).catch(function (e) {
+            showBanner(e.message || '直播加载失败', true);
+        }).finally(function () { busy(false); });
+    }
+
+    function renderLive(view) {
+        el.detail.hidden = true;
+        el.grid.hidden = false;
+        el.pager.hidden = true;
+        el.cats.hidden = false;
+        var lives = state.lives || [];
+        if (!lives.length) return;
+        var live = lives[Math.min(view.live || 0, lives.length - 1)];
+        var groups = live.groups || [];
+        var group = groups[Math.min(view.group || 0, Math.max(groups.length - 1, 0))];
+
+        // 线路 + 分组都做成 chip：线路在第一行，分组在第二行。
+        el.cats.innerHTML = '';
+        lives.forEach(function (item, i) {
+            var chip = document.createElement('button');
+            chip.className = 'chip' + (i === (view.live || 0) ? ' on' : '');
+            chip.textContent = item.name;
+            chip.onclick = function () {
+                view.live = i;
+                view.group = 0;
+                renderLive(view);
+            };
+            el.cats.appendChild(chip);
+        });
+        var br = document.createElement('div');
+        br.className = 'cats-break';
+        el.cats.appendChild(br);
+        groups.forEach(function (item, i) {
+            var chip = document.createElement('button');
+            chip.className = 'chip' + (i === (view.group || 0) ? ' on' : '');
+            chip.textContent = item.name;
+            chip.onclick = function () {
+                view.group = i;
+                renderLive(view);
+            };
+            el.cats.appendChild(chip);
+        });
+
+        el.grid.className = 'grid text-only';
+        el.grid.innerHTML = '';
+        if (!group || !(group.channels || []).length) {
+            el.grid.innerHTML = '<div class="empty">这个分组没有频道</div>';
+            return;
+        }
+        group.channels.forEach(function (channel) {
+            var card = document.createElement('div');
+            card.className = 'card text';
+            card.textContent = channel.name;
+            card.onclick = function () { playChannel(channel); };
+            el.grid.appendChild(card);
+        });
+    }
+
+    /** 频道直接起播：ua/referer 交给代理补头，其余交给原有引擎流程。 */
+    function playChannel(channel) {
+        var headers = {};
+        if (channel.ua) headers['User-Agent'] = channel.ua;
+        if (channel.referer) headers['Referer'] = channel.referer;
+        var view = {
+            view: 'play', item: null, index: 0,
+            group: { flag: '', episodes: [{ name: channel.name, url: channel.url }] },
+            ep: { name: channel.name, url: channel.url },
+            target: channel.url, headers: headers, drm: null, title: channel.name
+        };
+        pushView(view);
+        applyView();
+    }
+
+    /* ---------------- 本地文件 ---------------- */
+
+    function openFile(path) {
+        pushView({ view: 'file', path: path || '' });
+        applyView();
+    }
+
+    function renderFile(view) {
+        el.detail.hidden = true;
+        el.grid.hidden = false;
+        el.pager.hidden = true;
+        el.cats.hidden = false;
+        busy(true);
+        api({ ac: 'file', path: view.path || '' }).then(function (data) {
+            view.path = data.path || '';
+            state.fileParent = data.parent || '';
+            el.cats.innerHTML = '';
+            var up = document.createElement('button');
+            up.className = 'chip';
+            up.textContent = '‹ 上级';
+            up.disabled = !data.parent;
+            up.onclick = function () { if (data.parent) openFile(data.parent); };
+            el.cats.appendChild(up);
+            var crumb = document.createElement('span');
+            crumb.className = 'crumb';
+            crumb.textContent = view.path.replace(/^.*\/emulated\/0\/?/, '内部存储/');
+            el.cats.appendChild(crumb);
+
+            el.grid.className = 'grid text-only';
+            el.grid.innerHTML = '';
+            var items = (data.items || []).filter(function (item) {
+                return item.dir || item.playable;
+            });
+            if (!items.length) {
+                el.grid.innerHTML = '<div class="empty">这个目录没有可播放的文件</div>';
+                return;
+            }
+            items.forEach(function (item) {
+                var card = document.createElement('div');
+                card.className = 'card text' + (item.dir ? ' folder' : '');
+                card.textContent = (item.dir ? '📁 ' : '▶ ') + item.name;
+                card.onclick = function () {
+                    if (item.dir) openFile(item.path);
+                    else playLocal(item);
+                };
+                el.grid.appendChild(card);
+            });
+        }).catch(function (e) {
+            showBanner(e.message || '读取目录失败', true);
+        }).finally(function () { busy(false); });
+    }
+
+    /** 本地文件走 /webplayer/file（手机端 Range 透传），浏览器直接读。 */
+    function playLocal(item) {
+        var target = withToken('/webplayer/file?path=' + encodeURIComponent(item.path));
+        var view = {
+            view: 'play', item: null, index: 0,
+            group: { flag: '', episodes: [{ name: item.name, url: target }] },
+            ep: { name: item.name, url: target },
+            target: target, headers: {}, drm: null, title: item.name
+        };
+        pushView(view);
+        applyView();
+    }
+
     /* ---------------- 播放器内核 ---------------- */
 
     function destroyEngine() {
@@ -981,6 +1139,8 @@
      */
     function showList(view) {
         view = view || { view: 'list', tid: '', mode: 'list', page: 1 };
+        el.grid.classList.remove('text-only');
+        applyStyle();
         state.tid = view.tid || '';
         state.folderName = view.name || '';
         el.detail.hidden = true;
@@ -1089,6 +1249,9 @@
         if (first) selectSite(first.key);
     };
     document.addEventListener('click', function () { if (!el.sitePanel.hidden) closeSitePanel(); });
+
+    el.btnLive.onclick = function () { openLive(); };
+    el.btnFile.onclick = function () { openFile(''); };
 
     el.searchForm.onsubmit = function (event) {
         event.preventDefault();
