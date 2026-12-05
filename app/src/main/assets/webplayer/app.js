@@ -2008,6 +2008,18 @@
         busy(true);
         loadConfig().then(function () {
             showBanner(url ? '已切换网页端接口：' + state.configName + '（手机端不受影响）' : '已跟随手机端当前源');
+            // 直播和点播共用同一个接口选择：切换后如果正停在直播页，列表也要换成新配置的。
+            var top = topView();
+            if (top && top.view === 'live') {
+                return api({ ac: 'live' }).then(function (data) {
+                    state.lives = data.lives || [];
+                    top.live = 0;
+                    top.group = 0;
+                    renderLive(top);
+                }).catch(function (e) {
+                    showBanner(e && e.message ? e.message : '直播列表加载失败');
+                });
+            }
         }).catch(function (e) {
             showBanner(e && e.message ? e.message : '接口切换失败');
         });

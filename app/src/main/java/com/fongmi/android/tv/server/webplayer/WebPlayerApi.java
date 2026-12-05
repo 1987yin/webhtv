@@ -211,7 +211,7 @@ public class WebPlayerApi implements Process {
         }
         if ("repos".equals(ac)) return json(reposJson());
         if ("depots".equals(ac)) return json(depotsJson(session.getParms().get("repo")));
-        if ("live".equals(ac)) return json(liveJson());
+        if ("live".equals(ac)) return json(liveJson(session.getParms().get("configKey")));
         if ("file".equals(ac)) return json(fileJson(session.getParms().get("path")));
         if ("smb".equals(ac)) return json(smbJson(session.getParms()));
         int port = com.github.catvod.Proxy.getPort();
@@ -468,13 +468,11 @@ public class WebPlayerApi implements Process {
      * 直播列表：沿用 App 已加载的直播配置（LiveConfig），按「线路 → 分组 → 频道」出树。
      * 频道只带首条线路地址和 ua/referer，前端据此决定是否走代理补头。
      */
-    private String liveJson() {
+    private String liveJson(String configKey) {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonArray lives = new com.google.gson.JsonArray();
-            // 直播配置是懒加载的：网页端可能比 App 的直播页更早请求，这里先确保加载完成。
-            com.fongmi.android.tv.api.config.LiveConfig.get().ensureLoaded();
-            for (com.fongmi.android.tv.bean.Live live : com.fongmi.android.tv.api.config.LiveConfig.get().getLives()) {
+            for (com.fongmi.android.tv.bean.Live live : liveSources(configKey)) {
                 if (live == null || TextUtils.isEmpty(live.getName())) continue;
                 com.google.gson.JsonObject item = new com.google.gson.JsonObject();
                 item.addProperty("name", live.getName());
@@ -515,6 +513,38 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "live failed: %s", e.getMessage());
             return "{\"error\":\"直播配置不可用\"}";
         }
+    }
+
+    /**
+     * 直播源列表：没选接口时跟随手机端当前直播配置；选了接口时按同一份配置里的 lives 现场解析，
+     * 和点播一样只服务网页端，不切换 App 的直播配置。
+     */
+    private java.util.List<com.fongmi.android.tv.bean.Live> liveSources(String configKey) {
+        if (TextUtils.isEmpty(configKey)) {
+            // 直播配置是懒加载的：网页端可能比 App 的直播页更早请求，这里先确保加载完成。
+            com.fongmi.android.tv.api.config.LiveConfig.get().ensureLoaded();
+            return com.fongmi.android.tv.api.config.LiveConfig.get().getLives();
+        }
+        java.util.List<com.fongmi.android.tv.bean.Live> result = new java.util.ArrayList<>();
+        try {
+            com.google.gson.JsonObject object = com.fongmi.android.tv.api.config.VodSiteCatalog.configObject(configKey);
+            String spider = com.github.catvod.utils.Json.safeString(object, "spider");
+            com.fongmi.android.tv.api.loader.BaseLoader.get().parseJar(spider, false);
+            java.util.List<com.google.gson.JsonElement> elements = com.github.catvod.utils.Json.safeListElement(object, "lives");
+            for (com.google.gson.JsonElement element : elements) {
+                com.fongmi.android.tv.bean.Live live = com.fongmi.android.tv.bean.Live.objectFrom(element, spider);
+                if (live == null || TextUtils.isEmpty(live.getName())) continue;
+                try {
+                    com.fongmi.android.tv.api.parser.LiveParser.start(live);
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "live parse failed %s: %s", live.getName(), e.getMessage());
+                }
+                result.add(live);
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "live config failed %s: %s", shortUrl(configKey), e.getMessage());
+        }
+        return result;
     }
 
     /**
