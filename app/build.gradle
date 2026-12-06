@@ -29,7 +29,7 @@ try {
 } catch (Exception ignored) { /* Source archives may not contain Git metadata. */ }
 
 android {
-    namespace = 'com.fongmi.android.tw'
+    namespace = 'com.fongmi.android.tv'
 
     compileSdk libs.versions.compileSdk.get().toInteger()
     ndkVersion "29.0.14206865"
@@ -49,7 +49,7 @@ android {
         buildConfigField "String", "MEDIA3_VERSION", "\"${libs.versions.media3.get()}\""
         javaCompileOptions {
             annotationProcessorOptions {
-                arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tw.event.EventIndex"]
+                arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
             }
         }
         externalNativeBuild {
