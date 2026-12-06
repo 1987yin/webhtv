@@ -28,11 +28,13 @@ html, body {
 #app { min-height: 100vh; display: flex; flex-direction: column; }
 
 .bar {
+    --bar-gap: 6px;
+    --bar-unit: calc((100% - 31px) / 6);
     position: sticky;
     top: 0;
     z-index: 5;
     display: flex;
-    gap: 6px;
+    gap: var(--bar-gap);
     align-items: center;
     padding: 8px 10px;
     background: var(--panel);
@@ -40,9 +42,23 @@ html, body {
     flex-wrap: wrap;
 }
 
-.site-pick { position: relative; }
+/* 第一行 6 个按钮各占一等分；第二行：选站两等分+1间隔，搜索输入两等分+1间隔，
+   搜索按钮和设置各一等分，合计同样 6 个按钮+5 个间隔，右边缘自然对齐。 */
+.bar > .ghost {
+    flex: 0 0 var(--bar-unit);
+    padding-left: 4px;
+    padding-right: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
-.site-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 42vw; }
+.site-pick {
+    position: relative;
+    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+}
+
+.site-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; max-width: none; }
 .site-btn .caret { font-size: 11px; opacity: .7; }
 #siteLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -88,9 +104,21 @@ select, input {
 
 select:focus, input:focus { border-color: var(--accent-on); }
 
-.search { display: flex; gap: 6px; flex: 0 0 120px; min-width: 100px; }
-.search input { flex: 1; min-width: 0; padding-left: 8px; padding-right: 8px; }
-.search .ghost { padding-left: 8px; padding-right: 8px; }
+.search {
+    display: flex;
+    gap: var(--bar-gap);
+    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-unit) + var(--bar-gap) + var(--bar-gap));
+    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-unit) + var(--bar-gap) + var(--bar-gap));
+    min-width: 0;
+}
+.search input {
+    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+    min-width: 0;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.search .ghost { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .ghost {
     background: transparent;

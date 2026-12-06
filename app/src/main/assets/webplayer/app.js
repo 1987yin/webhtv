@@ -8,7 +8,9 @@
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
-        engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false, pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
+        engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false,
+        unmuteTried: false, bannerKind: '', progressTimer: null, progressMark: null,
+        pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
@@ -446,13 +448,19 @@
         return String(url || '').replace(/([?&](?:k|h)=)[^&]*/g, '$1***').slice(0, 160);
     }
 
-    function showBanner(text, sticky) {
+    function showBanner(text, sticky, kind) {
+        state.bannerKind = text ? (kind || '') : '';
         el.banner.textContent = text || '';
         el.banner.hidden = !text;
-        if (text && !sticky) setTimeout(function () { if (el.banner.textContent === text) el.banner.hidden = true; }, 6000);
+        if (text && !sticky) setTimeout(function () {
+            if (el.banner.textContent === text) hideBanner();
+        }, 6000);
     }
 
-    function hideBanner() {
+    /** kind 只清指定类型，避免播放成功时误清“线路失败”等另一条提示。 */
+    function hideBanner(kind) {
+        if (kind && state.bannerKind !== kind) return;
+        state.bannerKind = '';
         el.banner.hidden = true;
         el.banner.textContent = '';
     }
@@ -1106,6 +1114,7 @@
                 group: { flag: '', episodes: [{ name: channel.name, url: data.target }] },
                 ep: { name: channel.name, url: data.target },
                 target: data.target, headers: data.headers || {}, drm: null, title: channel.name,
+                webChannel: true,
                 liveCtx: liveCtx ? { liveIndex: liveCtx.liveIndex, groupIndex: liveCtx.groupIndex, channelIndex: liveCtx.channelIndex } : null
             };
             hideBanner();
@@ -1433,6 +1442,7 @@
     /* ---------------- 播放器内核 ---------------- */
 
     function destroyEngine() {
+        clearProgressWatch();
         if (state.engine) {
             try { state.engine.destroy(); } catch (e) { }
             state.engine = null;
@@ -1449,12 +1459,15 @@
     /** 起播看门狗：flv/mpegts/hls 卡住时不会抛 error，只能靠"有没有真的走时间"判断。 */
     function armWatchdog() {
         clearWatchdog();
+        var webChannel = !!(state.fallbackView && state.fallbackView.webChannel);
         state.watchdog = setTimeout(function () {
             if (!state.engineStarted) {
                 log('watchdog fire', state.lastProbe ? state.lastProbe.container : '');
-                failPlay('播放超时：流没有返回可用画面（可能是编码不兼容、CORS 或线路失效）。');
+                failPlay(webChannel
+                        ? '网页直播长时间没有画面（源流可能编码异常或已加密），已转兜底。'
+                        : '播放超时：流没有返回可用画面（可能是编码不兼容、CORS 或线路失效）。');
             }
-        }, 15000);
+        }, webChannel ? 10000 : 15000);
     }
 
     function clearWatchdog() {
@@ -1464,9 +1477,43 @@
         }
     }
 
+    function clearProgressWatch() {
+        if (state.progressTimer) {
+            clearInterval(state.progressTimer);
+            state.progressTimer = null;
+        }
+        state.progressMark = null;
+    }
+
+    /**
+     * 直播看门狗：只在时间轴真的前进时重置。黑屏但分辨率已出来、或花屏后
+     * 声音很快停住的源，currentTime 会长期不动，10 秒内直接进兜底，不再死等。
+     */
+    function startProgressWatch() {
+        // markStarted 会被 timeupdate 反复调用，已有计时器时不能再重置基准时间。
+        if (state.progressTimer || !state.liveCtx) return;
+        state.progressMark = { time: el.video.currentTime || 0, at: Date.now() };
+        state.progressTimer = setInterval(function () {
+            if (el.player.hidden || el.video.paused || el.video.seeking || el.video.ended) {
+                if (state.progressMark) state.progressMark = { time: el.video.currentTime || 0, at: Date.now() };
+                return;
+            }
+            var now = Date.now();
+            var time = el.video.currentTime || 0;
+            if (time > state.progressMark.time + 0.1) {
+                state.progressMark = { time: time, at: now };
+                return;
+            }
+            if (now - state.progressMark.at < 10000) return;
+            log('live progress stalled', 'time=' + time.toFixed(2), 'ready=' + el.video.readyState);
+            failPlay('直播画面长时间没有前进（源流可能编码异常或已加密），请换线路。');
+        }, 2000);
+    }
+
     function markStarted() {
         state.engineStarted = true;
         clearWatchdog();
+        startProgressWatch();
         if (state.retrying) {
             state.retrying = false;
             hideBanner();
@@ -1582,6 +1629,7 @@
         if (view.drm && view.drm.key) log('cenc', String(view.drm.key).substring(0, 12) + '…');
         hideFallback();
         state.engineStarted = false;
+        state.unmuteTried = false;
         state.playingUrl = url;
         armWatchdog();
         var engine = pickEngine(view.target);
@@ -1604,6 +1652,13 @@
             return;
         }
         if (engine === 'mpegts' && window.mpegts && window.mpegts.isSupported()) return playMpegts(url);
+        // 网页直播优先交给系统原生解码：这批 webview 流在 hls.js/MSE 下会稳定报
+        // bufferAddCodecError，后切原生虽能出画面，但解码器已被错误缓冲污染。
+        if (view.webChannel && (engine === 'hls' || engine === 'auto')
+                && el.video.canPlayType('application/vnd.apple.mpegurl')) {
+            log('web channel native hls first', diagUrl(url));
+            return playNative(url);
+        }
         if ((engine === 'hls' || engine === 'auto') && window.Hls && window.Hls.isSupported()) return playHls(url);
         if ((engine === 'hls' || engine === 'auto') && el.video.canPlayType('application/vnd.apple.mpegurl')) return playNative(url);
         if (engine === 'hls' || engine === 'auto') {
@@ -1762,7 +1817,10 @@
             var err = el.video.error || {};
             log('video error code=' + (err.code || '') + ' message=' + (err.message || '')
                     + ' src=' + diagUrl(el.video.currentSrc || el.video.src || ''));
-            failPlay('浏览器无法解码该视频（可能是 MKV/HEVC 编码），可以交给本机播放器。');
+            var web = !!(state.fallbackView && state.fallbackView.webChannel);
+            failPlay(web
+                    ? '网页直播流无法解码（源流编码异常或已加密），请换线路或交给本机播放器。'
+                    : '浏览器无法解码该视频（可能是 MKV/HEVC 编码），可以交给本机播放器。');
         };
         playVideo();
     }
@@ -1895,6 +1953,8 @@
     }
 
     function failPlay(text) {
+        clearWatchdog();
+        clearProgressWatch();
         state.lastError = text || '';
         var view = state.fallbackView;
         // 直播频道的多条线路：当前线路失败就自动换下一条，最后一条才进兜底。
@@ -1907,7 +1967,7 @@
         var proxied = !!(view && state.playingUrl && state.playingUrl !== view.target
                 && !(view.drm && view.drm.key));
         var direct = view ? originalTarget(view.target) : '';
-        if (!live && proxied && !state.directTried && direct && direct !== view.target) {
+        if (!live && !(view && view.webChannel) && proxied && !state.directTried && direct && direct !== view.target) {
             state.directTried = true;
             state.retrying = true;
             log('proxy failed, retry direct', diagUrl(direct));
@@ -1937,11 +1997,12 @@
 
 
     /**
-     * 静音起播后的自动开声：先取消静音，再等一个短周期确认播放没有被浏览器暂停。
-     * 如果浏览器以“无用户手势”为由暂停，则退回静音播放，并保留首次点按解锁。
+     * 静音起播后的自动开声：只在视频真正进入 playing 后试一次。
+     * 起播慢时不再提前判失败；撤销静音若被浏览器暂停，恢复静音并保留点按解锁提示。
      */
     function tryAutoUnmute() {
-        if (!state.autoMuted) return;
+        if (!state.autoMuted || state.unmuteTried) return;
+        state.unmuteTried = true;
         try { el.video.muted = false; } catch (e) { return; }
         setTimeout(function () {
             if (!state.autoMuted) return;
@@ -1950,12 +2011,14 @@
                 try { el.video.muted = true; } catch (e) { }
                 var again = el.video.play();
                 if (again && again.catch) again.catch(function () { });
-                showBanner('自动开声失败，请点一下屏幕开启声音', true);
+                showBanner('自动开声失败，请点一下屏幕开启声音', true, 'unmute');
             } else {
-                // 自动开声成功，不再要求用户额外点一次。
+                // 自动开声成功，不再要求用户额外点一次，也清掉之前的拦截提示。
                 state.autoMuted = false;
+                hideBanner('unmute');
+                hideBanner('blocked');
             }
-        }, 500);
+        }, 400);
     }
 
     function playVideo() {
@@ -1968,20 +2031,14 @@
         var promise = el.video.play();
         if (promise && promise.catch) promise.catch(function () {
             // 异步解析（尤其 webview 直播）会丢掉用户手势，Chrome 拒绝带声音自动播放。
-            // 先静音起播保证出画面，再自动尝试开声；不能让它落到 15 秒超时。
+            // 先静音起播保证出画面，播放事件到时再自动尝试开声；不能让它落到超时。
             log('autoplay blocked, retry muted');
             state.autoMuted = true;
             el.video.muted = true;
-            clearWatchdog();
-            state.engineStarted = true;
             var retry = el.video.play();
-            if (retry && retry.then) retry.then(function () {
-                // 静音起播成功后立刻尝试自动恢复声音；浏览器若拒绝，会暂停播放。
-                tryAutoUnmute();
-            }).catch(function () {
-                showBanner('浏览器拦截了自动播放，点一下继续', true);
+            if (retry && retry.catch) retry.catch(function () {
+                showBanner('浏览器拦截了自动播放，点一下继续', true, 'blocked');
             });
-            else showBanner('浏览器拦截了自动播放，点一下继续', true);
             updatePlayButton();
         });
         showCtrl();
@@ -1994,6 +2051,7 @@
             state.wantFullscreen = false;
             requestStageFullscreen();
         }
+        if (state.bannerKind === 'blocked' || state.bannerKind === 'unmute') hideBanner();
         if (!state.autoMuted) return;
         state.autoMuted = false;
         el.video.muted = false;
@@ -2079,7 +2137,20 @@
         }
         updateHistoryProgress();
     });
-    el.video.addEventListener('playing', markStarted);
+    function handlePlaying() {
+        markStarted();
+        updatePlayButton();
+        if (state.autoMuted) {
+            tryAutoUnmute();
+            return;
+        }
+        if (!el.video.muted) {
+            hideBanner('blocked');
+            hideBanner('unmute');
+        }
+    }
+
+    el.video.addEventListener('playing', handlePlaying);
     el.video.addEventListener('loadedmetadata', function () {
         updateOsdProgress();
         updateResolution();
@@ -2411,6 +2482,7 @@
         }
         if (current.mode === 'vertical') { hideHudSoon(); return; }
         // 没形成手势：单击显隐控制栏（延迟 260ms 以区分双击），双击全屏/退出全屏。
+        if (state.bannerKind === 'blocked' || state.bannerKind === 'unmute') hideBanner();
         if (state.autoMuted) {
             state.autoMuted = false;
             el.video.muted = false;
