@@ -11,6 +11,7 @@
         engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false,
         unmuteTried: false, bannerKind: '', progressTimer: null, progressMark: null,
         pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
+        webPageProbe: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
@@ -1133,7 +1134,7 @@
                 group: { flag: '', episodes: [{ name: channel.name, url: data.target }] },
                 ep: { name: channel.name, url: data.target },
                 target: data.target, headers: data.headers || {}, drm: null, title: channel.name,
-                webChannel: true,
+                webChannel: true, webPage: real,
                 liveCtx: liveCtx ? { liveIndex: liveCtx.liveIndex, groupIndex: liveCtx.groupIndex, channelIndex: liveCtx.channelIndex } : null
             };
             hideBanner();
@@ -1144,14 +1145,28 @@
     }
 
     function openWebUrl(channel, real, reason) {
+        // 原网页里的播放器/解密由站点自己的 JS 负责；我们只能把页面交给浏览器。
+        // 自动播放和全屏受跨域与浏览器策略限制，这里用窗口特性尽力请求，不能保证。
+        var full = !!(settings && settings.autoFullscreen);
+        var features = 'popup=yes,width=' + (screen.availWidth || 360)
+                + ',height=' + (screen.availHeight || 640) + ',left=0,top=0';
+        if (full) features += ',fullscreen=yes';
         var win = null;
-        try { win = window.open(real, '_blank', 'noopener'); } catch (e) { }
+        try { win = window.open(real, '_blank', features); } catch (e) { }
         if (!win) {
             // 被浏览器拦了弹窗：退回当前窗口打开，浏览器返回键还能回来。
+            log('web page popup blocked, navigate current tab', shortUrl(real));
             location.href = real;
             return;
         }
-        showBanner('已在浏览器窗口打开网页频道：' + (channel.name || '') + (reason ? '（' + reason + '）' : ''));
+        // 这是频道配置里的可信页面；断开 opener，避免网页反过来改网播页地址。
+        try { win.opener = null; } catch (e) { }
+        if (full) {
+            // Chrome 通常忽略 fullscreen 特性；桌面窗口能靠 resizeTo 铺满，手机浏览器不保证。
+            try { win.focus(); win.moveTo(0, 0); win.resizeTo(screen.availWidth || 360, screen.availHeight || 640); } catch (e) { }
+        }
+        showBanner('已用网页打开：' + (channel.name || '')
+                + (reason ? '（' + reason + '）' : '') + '；播放和全屏由网页自身控制');
     }
 
     function renderLive(view) {
@@ -1462,6 +1477,7 @@
 
     function destroyEngine() {
         clearProgressWatch();
+        clearWebPageProbe();
         if (state.engine) {
             try { state.engine.destroy(); } catch (e) { }
             state.engine = null;
@@ -1494,6 +1510,103 @@
             clearTimeout(state.watchdog);
             state.watchdog = null;
         }
+    }
+
+    function clearWebPageProbe() {
+        if (state.webPageProbe) {
+            clearInterval(state.webPageProbe.timer);
+            state.webPageProbe = null;
+        }
+    }
+
+    /**
+     * 网页直播的画面体检：代理流是本站同源，才能用 canvas 读像素。
+     * 绿屏/全黑通常不是没收到数据，currentTime 会继续走，原来的“时间不前进”看门狗抓不到。
+     * 只在前 20 秒做 3~6 次连续采样，正常暗场景不因单帧误判。
+     */
+    function startWebPageProbe() {
+        var view = state.fallbackView;
+        if (!view || !view.webChannel || view.webPageOpened || state.webPageProbe) return;
+        var probe = {
+            started: Date.now(), green: 0, black: 0, noVideo: 0,
+            canvas: null, ctx: null, timer: null
+        };
+        state.webPageProbe = probe;
+        probe.timer = setInterval(function () { checkWebPageQuality(view, probe); }, 1200);
+    }
+
+    function checkWebPageQuality(view, probe) {
+        if (state.webPageProbe !== probe) return;
+        if (!state.fallbackView || state.fallbackView !== view || view.webPageOpened) return clearWebPageProbe();
+        // 只体检开头 20 秒：正常出画后不再持续读像素，避免长时间占用 CPU。
+        if (Date.now() - probe.started > 20000) return clearWebPageProbe();
+        if (el.player.hidden || el.video.paused || el.video.readyState < 2 || el.video.currentTime <= 0.5) return;
+        // 有声音、时间在走，但没有视频尺寸：只有音频轨或视频轨根本没解出来。
+        if (!el.video.videoWidth || !el.video.videoHeight) {
+            probe.noVideo++;
+            if (probe.noVideo >= 4) {
+                log('web page quality', 'no video track', 'ready=' + el.video.readyState);
+                failPlay('网页直播只有声音没有视频画面');
+            }
+            return;
+        }
+        probe.noVideo = 0;
+        if (!probe.ctx) {
+            probe.canvas = document.createElement('canvas');
+            probe.canvas.width = 160;
+            probe.canvas.height = 90;
+            probe.ctx = probe.canvas.getContext('2d', { willReadFrequently: true });
+        }
+        var data;
+        try {
+            probe.ctx.drawImage(el.video, 0, 0, probe.canvas.width, probe.canvas.height);
+            data = probe.ctx.getImageData(0, 0, probe.canvas.width, probe.canvas.height).data;
+        } catch (e) {
+            // 视频被跨域污染时读不了像素，直接停掉体检，别影响播放。
+            log('web page quality probe disabled', e && e.name);
+            clearWebPageProbe();
+            return;
+        }
+        var green = 0, black = 0, count = 0;
+        for (var i = 0; i < data.length; i += 16) {
+            var r = data[i], g = data[i + 1], b = data[i + 2];
+            count++;
+            if (g > 60 && g > r * 1.35 && g > b * 1.35) green++;
+            if (r < 18 && g < 18 && b < 18) black++;
+        }
+        var greenRatio = count ? green / count : 0;
+        var blackRatio = count ? black / count : 0;
+        if (greenRatio > 0.82) {
+            probe.green++;
+            if (probe.green >= 3) {
+                log('web page quality', 'green screen', 'ratio=' + greenRatio.toFixed(2));
+                failPlay('检测到网页直播绿屏（视频轨编码异常）');
+            }
+        } else {
+            probe.green = 0;
+        }
+        // 纯黑只在前 15 秒且连续 6 次（约 7 秒）才判；避免正常暗场误伤。
+        if (blackRatio > 0.995 && Date.now() - probe.started < 15000) {
+            probe.black++;
+            if (probe.black >= 6) {
+                log('web page quality', 'black screen', 'ratio=' + blackRatio.toFixed(2));
+                failPlay('检测到网页直播画面全黑');
+            }
+        } else {
+            probe.black = 0;
+        }
+    }
+
+    /** 网页直播流不可用时，直接切原网页；页面自己跑 JS/WASM，加密流也能解。 */
+    function webPageFallback(view, reason) {
+        if (!view || !view.webPage || view.webPageOpened) return false;
+        view.webPageOpened = true;
+        log('web page fallback', reason, shortUrl(view.webPage));
+        clearWebPageProbe();
+        clearProgressWatch();
+        destroyEngine();
+        openWebUrl({ name: view.title }, view.webPage, reason);
+        return true;
     }
 
     function clearProgressWatch() {
@@ -1533,6 +1646,7 @@
         state.engineStarted = true;
         clearWatchdog();
         startProgressWatch();
+        startWebPageProbe();
         if (state.retrying) {
             state.retrying = false;
             hideBanner();
@@ -1970,6 +2084,8 @@
         state.lastError = text || '';
         var view = state.fallbackView;
         // 直播频道的多条线路：当前线路失败就自动换下一条，最后一条才进兜底。
+        // 网页直播：能正常出画面的继续直连；绿屏、只有声音、解码失败或卡死都改走原网页。
+        if (view && view.webChannel && view.webPage && webPageFallback(view, text)) return;
         if (view && view.liveLines && retryLiveLine(view, text)) return;
         // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
         // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
