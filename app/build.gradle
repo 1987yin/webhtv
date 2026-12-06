@@ -29,7 +29,7 @@ try {
 } catch (Exception ignored) { /* Source archives may not contain Git metadata. */ }
 
 android {
-    namespace = 'com.fongmi.android.tv'
+    namespace = 'com.fongmi.android.tw'
 
     compileSdk libs.versions.compileSdk.get().toInteger()
     ndkVersion "29.0.14206865"
