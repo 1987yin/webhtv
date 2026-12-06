@@ -29,7 +29,7 @@ html, body {
 
 .bar {
     --bar-gap: 6px;
-    --bar-unit: calc((100% - 31px) / 6);
+    --bar-unit: calc((100vw - 51px) / 6);
     position: sticky;
     top: 0;
     z-index: 5;
@@ -58,9 +58,9 @@ html, body {
     width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
 }
 
-.site-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; max-width: none; }
+.site-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; max-width: none; padding-left: 6px; padding-right: 6px; }
 .site-btn .caret { font-size: 11px; opacity: .7; }
-#siteLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#siteLabel { overflow: hidden; white-space: nowrap; min-width: 0; }
 
 .site-panel {
     position: absolute;

@@ -190,6 +190,16 @@
     var HOME_BUTTONS = { home: 'btnHome', search: 'searchForm', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick', settings: 'btnSettings' };
     var PLAY_BUTTONS = { play: 'btnPlay', episodes: 'btnEpisodes', prev: 'btnPrev', next: 'btnNext', speed: 'speedSelect', full: 'btnFull', link: 'btnLink', rotate: 'btnRotate' };
 
+    /** 用实际栏宽算按钮等分，避免嵌套搜索框里的百分比各自按父宽度计算导致宽度错位。 */
+    function syncBarUnit() {
+        var bar = document.querySelector('.bar');
+        if (!bar) return;
+        var style = window.getComputedStyle(bar);
+        var inner = bar.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        var unit = Math.max(36, (inner - 31) / 6);
+        bar.style.setProperty('--bar-unit', unit.toFixed(2) + 'px');
+    }
+
     function applyLayout() {
         var i, key, node;
         for (i = 0; i < settings.homeOrder.length; i++) {
@@ -1652,13 +1662,6 @@
             return;
         }
         if (engine === 'mpegts' && window.mpegts && window.mpegts.isSupported()) return playMpegts(url);
-        // 网页直播优先交给系统原生解码：这批 webview 流在 hls.js/MSE 下会稳定报
-        // bufferAddCodecError，后切原生虽能出画面，但解码器已被错误缓冲污染。
-        if (view.webChannel && (engine === 'hls' || engine === 'auto')
-                && el.video.canPlayType('application/vnd.apple.mpegurl')) {
-            log('web channel native hls first', diagUrl(url));
-            return playNative(url);
-        }
         if ((engine === 'hls' || engine === 'auto') && window.Hls && window.Hls.isSupported()) return playHls(url);
         if ((engine === 'hls' || engine === 'auto') && el.video.canPlayType('application/vnd.apple.mpegurl')) return playNative(url);
         if (engine === 'hls' || engine === 'auto') {
@@ -3070,6 +3073,8 @@
 
     loadSettings();
     applyOsdItems();
+    syncBarUnit();
+    window.addEventListener('resize', syncBarUnit);
     state.handoff = localStorage.getItem('webplayer.handoff') === 'always' ? 'always' : 'ask';
     updatePlayButton();
     try { history.replaceState({ i: 0 }, ''); } catch (e) { }
