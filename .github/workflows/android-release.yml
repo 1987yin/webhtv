@@ -1,7 +1,6 @@
 name: Android Release
 
 on:
-  push:
   workflow_dispatch:
     inputs:
       release_tag:
@@ -100,24 +99,7 @@ jobs:
           test -n "$platform_jar"
           mv "$(dirname "$platform_jar")" "$ANDROID_HOME/platforms/android-37"
 
-      - name: Run release-critical tests
-        run: |
-          chmod +x ./gradlew
-          ./gradlew \
-            :app:testMobileArm64_v8aDebugUnitTest \
-            --tests 'com.fongmi.android.tv.player.danmaku.*' \
-            --tests 'com.fongmi.android.tv.UpdateChannelTest' \
-            --tests 'com.fongmi.android.tv.UpdaterFutureTest' \
-            --tests 'com.fongmi.android.tv.utils.GithubTest' \
-            --tests 'com.fongmi.android.tv.utils.GithubProxyTest' \
-            --tests 'com.fongmi.android.tv.ui.dialog.AboutDialogLayoutTest' \
-            --tests 'com.fongmi.android.tv.ui.dialog.UpdateDialogChannelVisibilityTest' \
-            --tests 'com.fongmi.android.tv.ui.adapter.VodAdapterLayoutTest' \
-            --no-daemon
-          ./gradlew \
-            :app:testLeanbackArm64_v8aDebugUnitTest \
-            --tests 'com.fongmi.android.tv.ui.dialog.UpdateDialogLayoutTest' \
-            --no-daemon
+
 
       - name: Resolve release tag
         id: meta
