@@ -66,9 +66,9 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
             {R.id.live, R.id.liveHome, R.id.liveHistory},
             {R.id.wall, R.id.wallDefault, R.id.wallRefresh},
             {R.id.enhance, R.id.player, R.id.danmaku},
-            {R.id.ad},
-            {R.id.subtitle, R.id.defaultLaunch},
-            {R.id.tmdb, R.id.ai},
+            {R.id.subtitle, R.id.ad},
+            {R.id.detail, R.id.tmdb},
+            {R.id.defaultLaunch, R.id.ai},
             {R.id.appearance, R.id.personal},
             {R.id.incognito, R.id.doh},
             {R.id.backup, R.id.restore},
@@ -112,6 +112,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         setOtherText();
     }
 
+
     private void setOtherText() {
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         mBinding.incognitoText.setText(getSwitch(Setting.isIncognito()));
@@ -153,6 +154,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.cache.setOnLongClickListener(this::onCacheManage);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.enhance.setOnClickListener(this::onEnhance);
+        mBinding.detail.setOnClickListener(this::onDetail);
         mBinding.tmdb.setOnClickListener(this::onTmdb);
         mBinding.ai.setOnClickListener(this::onAi);
         mBinding.ad.setOnClickListener(this::onAd);
@@ -272,6 +274,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         SettingEnhanceActivity.start(this);
     }
 
+    private void onDetail(View view) {
+        SettingDetailActivity.start(this);
+    }
+
     private void onTmdb(View view) {
         SettingTmdbActivity.start(this);
     }
@@ -363,12 +369,12 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
      *
      * <p>The full clean runs in the background and reports itself through a notification without
      * opening the panel; the row re-reads itself when the cleanup publishes its change. With cache
-     * management switched off the legacy {@link FileUtil#clearCache} path is kept, because the panel
+     * management switched off the safe {@link FileUtil#clearCache} path is used, because the panel
      * and its cleanup engine belong to the feature that switch turns off.</p>
      */
     private void onCacheClear(View view) {
         if (!CachePolicyStore.isManagementEnabled()) {
-            FileUtil.clearCache(new Callback() {
+            FileUtil.clearCache(false, new Callback() {
                 @Override
                 public void success() {
                     setCacheText();

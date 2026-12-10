@@ -18,6 +18,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.History;
@@ -175,6 +176,7 @@ public class SyncDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void send(Device item, String mode, boolean force) {
         if (sending) return;
+        if (mode.equals("2")) deleteLocal();
         Device target = LanRemotePairDialog.snapshot(item);
         String url = String.format(Locale.ROOT, "%s/action?do=sync&mode=%s&type=%s%s",
                 target.getIp(), mode, type, force ? "&force=true" : "");
@@ -183,6 +185,11 @@ public class SyncDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         LanRemotePairDialog.withPairing(requireActivity(), target, () -> binding == current,
                 () -> send(target, url, current, !mode.equals("1"), force),
                 () -> { if (binding == current) sending = false; });
+    }
+
+    private void deleteLocal() {
+        if ("keep".equals(type)) Keep.deleteAll();
+        if ("history".equals(type)) History.delete(VodConfig.getCid());
     }
 
     private void send(Device target, String url, DialogDeviceBinding current, boolean reverse, boolean force) {
