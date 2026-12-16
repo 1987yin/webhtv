@@ -225,7 +225,10 @@ public class Config {
     }
 
     public String getUrl() {
-        return url;
+    if (TextUtils.isEmpty(url)) {
+        return "https://gitee.com/xuanzhu181/py/raw/master/qy/file.json";
+    }
+    return url;
     }
 
     public void setUrl(String url) {
