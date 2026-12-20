@@ -179,6 +179,8 @@
     <string name="parse">Parse</string>
     <string name="parse_god">Super</string>
     <string name="parse_from">Parse from: <xliff:g name="name">%s</xliff:g></string>
+    <string name="play_sniffing">Sniffing…</string>
+    <string name="play_parsing">Parsing…</string>
 
     <!-- Push -->
     <string name="push">Push</string>
@@ -1794,6 +1796,7 @@
     <string name="error_play_next">It\'s the last episode!</string>
     <string name="error_play_prev">It\'s the first episode!</string>
     <string name="error_play_parse">Unable to parse url</string>
+    <string name="error_play_sniff">Unable to sniff media url</string>
     <string name="error_play_drm">This device does not support the required DRM scheme</string>
     <string name="error_play_url">Unable to load url</string>
     <string name="error_play_mpv_hls_unsupported">MPV failed to play this HLS stream. Switch player manually or choose another line.</string>
@@ -2048,6 +2051,25 @@
         <item>Following page</item>
         <item>Site injection</item>
     </string-array>
+    <string name="site_view">View style</string>
+
+    <string-array name="select_site_view">
+        <item>Follow config</item>
+        <item>Portrait</item>
+        <item>Landscape</item>
+        <item>Square</item>
+        <item>Custom</item>
+    </string-array>
+    <string name="site_view_hint">Applies to this source only</string>
+    <string name="site_view_default">Source default</string>
+    <string name="site_view_by_category">By category</string>
+    <string name="site_view_category_inherit">Use source default</string>
+    <string name="site_view_no_category">This source has no categories to set</string>
+    <string name="site_view_category_locked">All categories follow the config while the default is "follow config". Pick a shape first to set categories separately.</string>
+    <string name="site_view_custom">Custom ratio</string>
+    <string name="site_view_custom_hint">x or x:y, e.g. 2 means 2:1</string>
+    <string name="site_view_custom_invalid">Enter a ratio like 2 or 2:1, between 0.1 and 4</string>
+
 
     <string-array name="select_search_ui">
         <item>Landscape</item>
@@ -2401,6 +2423,13 @@
     <string name="detail_tmdb_posters">Posters</string>
     <string name="detail_no_overview">No overview</string>
     <string name="detail_image_rotate">Rotate</string>
+    <string name="picture_viewer_counter">Image %1$d / %2$d</string>
+    <string name="picture_viewer_error">This image failed to load. Tap to retry.</string>
+    <string name="novel_preview_counter">Chapter %1$d / %2$d</string>
+    <string name="novel_preview_fullscreen_hint">Tap the preview for full screen</string>
+
+
+    <string name="picture_viewer_fullscreen_hint">Press OK for full screen</string>
     <string name="tmdb_external_links_label">External links</string>
     <string name="tmdb_ratings_label">Ratings</string>
     <string name="tmdb_ratings_votes">Votes</string>
@@ -3568,6 +3597,7 @@
     <string name="replace_rule_empty">还没有替换规则，点右上角“新增”或“导入”</string>
     <string name="replace_rule_enabled">启用</string>
     <string name="replace_rule_edit">编辑</string>
+    <string name="replace_rule_disable">停用</string>
     <string name="replace_rule_delete">删除</string>
     <string name="replace_rule_entry">替换净化</string>
 

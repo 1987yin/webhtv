@@ -182,6 +182,7 @@ import com.fongmi.android.tv.ui.custom.EpisodeTitlePopup;
 import com.fongmi.android.tv.ui.custom.PlayerGesture;
 import com.fongmi.android.tv.ui.custom.PlayerOsdController;
 import com.fongmi.android.tv.ui.dialog.AdRulePreviewDialog;
+import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.PlaybackSpeedDialog;
 import com.fongmi.android.tv.ui.dialog.CodecCapabilityDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
@@ -421,6 +422,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private int cachedEpisodeInfoSeason = Integer.MIN_VALUE;
     private Flag selectedFlag;
     private Episode selectedEpisode;
+    /** 最近一次交给 playerContent 的播放页地址；取流还没回来时信息弹窗只能报它。 */
+    private String inlineRequestUrl = "";
     private boolean playbackSelectionTouched;
     private Episode inlinePlaybackEpisode;
     private String inlinePlaybackKey = "";
@@ -8388,6 +8391,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         String key = getKeyText();
         String flag = selectedFlag.getFlag();
         String episodeUrl = selectedEpisode.getUrl();
+        inlineRequestUrl = episodeUrl;
         int playerKernel = inlineHistoryPlayerKernel();
         if (isOriginSession()) {
             // 原源模式：取流由原配置 worker 完成，结果经 relay 回环交给同一个内联播放器。
@@ -8436,6 +8440,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void stopInlinePlayerForReload() {
+        // 播放器被清空（小说/图集接管、或切集重载）后没有可显示的画面，关掉系统自动画中画，
+        // 否则切后台会弹一个空白的悬浮窗
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, false);
         mAdFeedbackGeneration++;
         subtitlePlaybackSession.stop(this);
         inlineStartPosition = C.TIME_UNSET;
@@ -8494,6 +8501,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             return;
         }
         inlineStarted = true;
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         inlinePlayHealthKey = getKeyText();
         SiteHealthStore.recordPlayAttempt(inlinePlayHealthKey);
         inlinePlayHealthRecorded = false;
@@ -9011,7 +9019,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         detailControlView(R.id.next, View.class).setVisibility(!locked && hasPlayer && episodeCount >= 2 ? View.VISIBLE : View.GONE);
         // 顶部投屏按钮只根据功能可用性显示，不受 PlayerButtonSetting 影响。
         detailControlView(R.id.cast, View.class).setVisibility(!locked && hasInlineCast() ? View.VISIBLE : View.GONE);
-        detailControlView(R.id.info, View.class).setVisibility(!locked && hasInlineInfo() ? View.VISIBLE : View.GONE);
+        // 信息按钮常显（仅在锁定时隐藏）：当前阶段的链接信息随时可查。
+        detailControlView(R.id.info, View.class).setVisibility(!locked ? View.VISIBLE : View.GONE);
         detailControlView(R.id.setting, View.class).setVisibility(!locked && hasPlayer ? View.VISIBLE : View.GONE);
         // 顶部弹幕按钮只根据功能可用性显示，不受 PlayerButtonSetting 影响。
         detailControlView(R.id.danmaku, View.class).setVisibility(!locked && hasPlayer && inlineControlController.hasDanmakuControl() ? View.VISIBLE : View.GONE);
@@ -9225,10 +9234,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return !Util.isLeanback() && hasInlineMedia() && hasClass("com.fongmi.android.tv.ui.dialog.CastDialog") && hasClass("com.fongmi.android.tv.bean.CastVideo");
     }
 
-    protected boolean hasInlineInfo() {
-        return hasInlineMedia();
-    }
-
     protected void onInlineCast() {
         if (!hasInlineCast()) return;
         try {
@@ -9246,12 +9251,17 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     protected void onInlineInfo() {
-        if (!hasInlineInfo()) return;
-        new WebHtvAlertDialogBuilder(this)
-                .setTitle(inlineTitleText())
-                .setMessage(buildInlineInfoText())
-                .setPositiveButton(R.string.dialog_positive, null)
-                .show();
+        PlayerManager current = player();
+        // 解析 / 嗅探阶段 player().getUrl() 还是空的：这时报正在处理的地址，
+        // 连取流请求都还没回来时退回交给 playerContent 的那个播放页。
+        String url = current == null ? null : current.getStageUrl();
+        if (TextUtils.isEmpty(url)) url = inlineRequestUrl;
+        // 与手机播放页共用同一个信息弹窗：标题 / 请求头 / 链接分块显示，壳与主题一致。
+        InfoDialog.create()
+                .title(inlineTitleText())
+                .headers(current == null ? null : current.getStageHeaders())
+                .url(url)
+                .show(this);
     }
 
     private boolean hasInlineMedia() {
@@ -9265,32 +9275,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         } catch (Throwable ignored) {
             return false;
         }
-    }
-
-    private String buildInlineInfoText() {
-        StringBuilder builder = new StringBuilder();
-        appendInlineInfo(builder, "URL", trimDataUrl(player().getUrl()));
-        appendInlineInfo(builder, "Headers", buildInlineHeaders(player().getHeaders()));
-        appendInlineInfo(builder, "Params", player().getVideoParamsText());
-        return builder.length() == 0 ? "-" : builder.toString();
-    }
-
-    private String trimDataUrl(String url) {
-        if (TextUtils.isEmpty(url)) return "";
-        return url.startsWith("data") ? url.substring(0, Math.min(url.length(), 128)).concat("...") : url;
-    }
-
-    private String buildInlineHeaders(Map<String, String> headers) {
-        if (headers == null || headers.isEmpty()) return "";
-        StringBuilder builder = new StringBuilder();
-        for (String key : headers.keySet()) builder.append(key).append(" : ").append(headers.get(key)).append("\n");
-        return Util.substring(builder.toString());
-    }
-
-    private void appendInlineInfo(StringBuilder builder, String label, String value) {
-        if (TextUtils.isEmpty(value)) return;
-        if (builder.length() > 0) builder.append("\n\n");
-        builder.append(label).append("\n").append(value);
     }
 
     protected boolean showInlinePlayerInfo() {
@@ -9822,6 +9806,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         String key = getKeyText();
         String flag = selectedFlag.getFlag();
         String episodeUrl = selectedEpisode.getUrl();
+        inlineRequestUrl = episodeUrl;
         if (TextUtils.isEmpty(flag) || TextUtils.isEmpty(episodeUrl)) return false;
         int generation = ++inlinePlaybackGeneration;
         // 只自增代际、不接替请求：在途的取址回调会因“不再是最新请求”直接返回，
@@ -10974,6 +10959,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private void enterInlineFullscreen() {
         if (inlineFullscreen || inlinePiPLayout || isInPictureInPictureMode()) return;
         inlineFullscreen = true;
+        // 屏显是否常驻跟着这个状态走，形态变化不回调 OSD，补一次立即重绘。
+        if (inlineOsd != null) inlineOsd.refresh();
         // 进全屏后插件入口要整批消失：先重算再继续铺布局，避免芯片在全屏布局上闪一帧。
         refreshPluginEntrances();
         updateDetailThemeButtonVisibility();
@@ -11255,6 +11242,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         boolean suppressDisplay = suppressInlineDisplayForLeanbackFusionExit();
         prepareInlinePlayerTransition();
         inlineFullscreen = false;
+        // 退回小窗后屏显要立刻收掉，不能等下一拍。
+        if (inlineOsd != null) inlineOsd.refresh();
         // 退全屏后把插件入口装回来。必须在 inlineFullscreen 置回 false 之后调，否则
         // attach 仍会认为处于沉浸态而继续不挂。
         refreshPluginEntrances();
@@ -11988,6 +11977,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     @Override
     protected void onFirstFrameRendered() {
         recordInlinePlayHealth(true, "");
+        // 真有视频画面了：解除浏览形态的 autoEnter 压制（图集/小说接管时 stopInlinePlayerForReload 压制过）
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         if (!detailPlayerFullscreenPending || !modeController.isPlayerMode() || !inlineStarted || !isOwner()) return;
         revealDetailPlayerFullscreen();
     }
@@ -11996,6 +11987,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     protected void onPlayingChanged(boolean isPlaying) {
         if (!isInlinePlayerMode() || !inlineStarted || !isOwner()) return;
         syncInlinePauseInfo(isPlaying);
+        // 播放状态一变就按「当前是否真有视频」重算 autoEnter：参数更新路径（update(view/play)）
+        // 只在未压制时才允许写 true，所以压制/解除的结论必须在这里先给出。
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         updateInlinePiPActions(isPlaying);
         updateInlineButtons(isPlaying);
         updateInlineDisplayPanel();
